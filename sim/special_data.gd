@@ -25,6 +25,8 @@ var chakra_burn: int
 var stun: int
 ## 按住攻击可多蓄这么多帧，蓄满直接打空防御槽
 var charge_frames: int
+## 可选：蓄满后改用这组数值，不再打空防御槽
+var charged: SpecialData
 ## 大于 0：对手防御时扣这个百分比的血，不扣防御槽
 var guard_percent: int
 ## 大于 0：命中后进入演出的帧数，伤害在演出结束时结算
@@ -61,4 +63,8 @@ static func from_dict(d: Dictionary, where: String) -> SpecialData:
 	s.guard_percent = int(d.get("guard_percent", 0))
 	s.cinematic = int(d.get("cinematic", 0))
 	s.ends_awaken = bool(d.get("ends_awaken", false))
+	if d.has("charged"):
+		s.charged = from_dict(d["charged"], where + " 蓄力")
+		if s.charged == null:
+			return null
 	return s

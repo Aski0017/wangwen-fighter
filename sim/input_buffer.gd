@@ -76,8 +76,8 @@ func _read_command(f: InputFrame) -> StringName:
 		if f.move.y < -DIRECTION_DEADZONE:
 			return &"attack_back"
 		return &"attack"
-	if f.item and not _prev.item and f.guard:
-		return &"trait"
+	if f.item and not _prev.item:
+		return &"trait" if f.guard else &"item"
 	if f.jump and not _prev.jump:
 		if _chakra_taps > 0:
 			_chakra_taps = 0

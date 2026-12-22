@@ -3,7 +3,7 @@ extends CanvasLayer
 ## 灰盒界面：血条、灵力、防御槽、替身格、连击数和操作提示。
 
 const NAMES: Array[String] = ["萧炎", "唐三"]
-const HELP := "WASD 移动  J 攻击  K 跳（带方向为闪步）  空格 防御  L 替身  I 灵力（长按蓄力）  I→K 冲刺  空格+J 投技  O 觉醒\n萧炎：I→J 焰分噬浪尺（按住 J 蓄力）  I→方向+J 三千雷动  I→I→J 奥义  空格+U 卸尺  ｜  JJJ→W+J 八极崩  JJ→K+J 腾空\nF1 判定范围  F2 重开  F3 换陪练  F4 练觉醒（血降到 39%，灵力回满）  Esc 暂停"
+const HELP := "WASD 移动  J 攻击  K 跳（带方向为闪步）  空格 防御  L 替身  I 灵力（长按蓄力）  I→K 冲刺  空格+J 投技  O 觉醒\n萧炎：I→J 焰分噬浪尺（按住 J 蓄力）  I→方向+J 三千雷动  I→I→J 奥义  空格+U 卸尺  U 异火弹（按住蓄力）  ｜  JJJ→W+J 八极崩  JJ→K+J 腾空\nF1 判定范围  F2 重开  F3 换陪练  F4 练觉醒（血降到 39%，灵力回满）  Esc 暂停"
 
 var debug := false
 var _canvas := Control.new()
@@ -49,7 +49,7 @@ func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
 	for e in events:
 		if e["type"] == "guard_break":
 			_break_fade = 45
-		elif e["type"] == "special":
+		elif e["type"] == "special" and e["slot"] != &"item":
 			_title = e["name"]
 			_title_fade = 55
 		elif e["type"] == "awaken":

@@ -61,7 +61,7 @@ func _sync_projectiles(sim: MatchSim) -> void:
 			_shots.erase(p)
 	for p in sim.projectiles:
 		if not _shots.has(p):
-			_shots[p] = _make_ring(p.special.radius) if p.special.hits > 1 else _make_wave(p)
+			_shots[p] = _make_ring(p.special.radius) if p.special.hits > 1 else (_make_ball(p) if p.special.reach > 10.0 else _make_wave(p))
 			add_child(_shots[p])
 		var node: Node3D = _shots[p]
 		node.position = p.position + Vector3(0, 0.9, 0)
@@ -100,6 +100,16 @@ func _make_wave(p: Projectile) -> Node3D:
 	var mesh := PrismMesh.new()
 	mesh.size = Vector3(1.8, 1.6, 0.25)
 	DebugFighter._add(node, mesh, _glow(Color(0.2, 1.0, 0.75) if not p.guard_crush else Color(1.0, 0.6, 0.15), 0.85), Vector3.ZERO).rotation_degrees.x = 90
+	return node
+
+
+func _make_ball(p: Projectile) -> Node3D:
+	var node := Node3D.new()
+	for layer: Array in [[1.0, Color(0.1, 0.9, 0.65), 0.55], [0.6, Color(0.85, 1.0, 0.95), 1.0]]:
+		var ball := SphereMesh.new()
+		ball.radius = p.special.radius * float(layer[0])
+		ball.height = ball.radius * 2.0
+		DebugFighter._add(node, ball, _glow(layer[1], layer[2]), Vector3.ZERO)
 	return node
 
 

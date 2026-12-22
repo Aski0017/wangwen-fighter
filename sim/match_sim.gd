@@ -229,7 +229,7 @@ func _start_command(i: int, input: InputFrame) -> bool:
 			f.chakra -= DASH_COST
 			f.set_action(&"dash")
 			_events.append({"type": "dash", "attacker": i})
-		&"skill_1", &"skill_2", &"ultimate":
+		&"skill_1", &"skill_2", &"ultimate", &"item":
 			return _start_special(i, command)
 		&"trait":
 			if f.data.id != "xiaoyan" or f.awakened():
@@ -520,6 +520,11 @@ func _in_combo(f: FighterState) -> bool:
 func _start_special(i: int, command: StringName) -> bool:
 	var f := fighters[i]
 	var special: SpecialData = f.data.specials.get(("awaken_" if f.awakened() else "") + command)
+	if command == &"item":
+		# 飞行道具觉醒前后相同，场上同时只能有一枚自己的
+		special = f.data.specials.get("item")
+		if projectiles.any(func(p: Projectile) -> bool: return p.owner == i):
+			return false
 	if special == null:
 		return false
 	if f.chakra < special.cost:
@@ -532,7 +537,7 @@ func _start_special(i: int, command: StringName) -> bool:
 	f.velocity = Vector3.ZERO
 	f.face(fighters[1 - i].position)
 	f.set_action(&"special")
-	_events.append({"type": "special", "attacker": i, "name": special.name, "ultimate": special.cinematic > 0})
+	_events.append({"type": "special", "attacker": i, "name": special.name, "ultimate": special.cinematic > 0, "slot": command})
 	return true
 
 
@@ -545,18 +550,20 @@ func _special(i: int, input: InputFrame) -> void:
 			_track(f, o, s.reach)
 		else:
 			f.face(o.position)
-	if f.action_frame == s.startup and input.attack and f.charged < s.charge_frames:
+	var held := input.item if s == f.data.specials.get("item") else input.attack
+	if f.action_frame == s.startup and held and f.charged < s.charge_frames:
 		f.charged += 1
 		f.action_frame -= 1
 	if f.action_frame == s.startup + 1:
 		if s.kind == "projectile":
+			var full := s.charge_frames > 0 and f.charged >= s.charge_frames
 			var p := Projectile.new()
 			p.owner = i
-			p.special = s
+			p.special = s.charged if full and s.charged != null else s
 			p.direction = f.forward()
 			p.position = f.position + p.direction * 0.8
 			p.hits_left = s.hits
-			p.guard_crush = s.charge_frames > 0 and f.charged >= s.charge_frames
+			p.guard_crush = full and s.charged == null
 			projectiles.append(p)
 		elif s.kind == "blink":
 			_place_behind(f, o, s.reach)

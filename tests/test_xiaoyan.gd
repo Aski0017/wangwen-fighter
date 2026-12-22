@@ -252,3 +252,41 @@ func test_random_play_with_specials() -> void:
 					ok(false, "第 %d 局第 %d 帧状态越界" % [game, t])
 					return
 		ok(m.projectiles.size() < 5, "飞行物没有堆积")
+
+
+func test_item_fireball() -> void:
+	var m := _match(X, T, 10.0)
+	m.tick([_in(["item"]), _in()])
+	_run(m, 60)
+	eq(m.fighters[1].hp, 980)
+	eq(m.fighters[0].chakra, 100, "不耗灵力")
+
+
+func test_item_charged() -> void:
+	var m := _match(X, T, 10.0)
+	for t in 45:
+		m.tick([_in(["item"]), _in()])
+	_run(m, 50)
+	eq(m.fighters[1].hp, 950)
+	m = _match(X, T, 10.0)
+	for t in 45:
+		m.tick([_in(["item"]), _in(["guard"])])
+	_run(m, 50, ["guard"])
+	eq(m.fighters[1].guard, 50, "蓄力不破防")
+
+
+func test_item_one_at_a_time() -> void:
+	var m := _match(X, T, 8.0)
+	m.fighters[1].invuln = 9999
+	var most := 0
+	for t in 300:
+		m.tick([_in(["item"] if t % 4 < 2 else []), _in()])
+		most = maxi(most, m.projectiles.size())
+	eq(most, 1)
+
+
+func test_item_does_not_replace_stance() -> void:
+	var m := _match(X, T, 8.0)
+	m.tick([_in(["guard"]), _in()])
+	m.tick([_in(["guard", "item"]), _in()])
+	eq(m.fighters[0].action, &"stance")

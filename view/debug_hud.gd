@@ -1,0 +1,118 @@
+class_name DebugHud
+extends CanvasLayer
+## 灰盒界面：血条、灵力、防御槽、替身格、连击数和操作提示。
+
+const NAMES: Array[String] = ["萧炎", "唐三"]
+const HELP := "WASD 移动  J 攻击  K 跳（带方向为闪步）  空格 防御  L 替身  I 灵力（长按蓄力）  I→K 冲刺  空格+J 投技\n连招分支：萧炎 JJJ 后 W+J，JJ 后 K+J　｜　F1 判定范围  F2 重开  F3 换陪练  Esc 暂停"
+
+var debug := false
+var _canvas := Control.new()
+var _sim: MatchSim
+var _dummy := ""
+var _pause := ""
+var _break_fade := 0
+var _lag: Array[float] = [1000.0, 1000.0]
+var _combo: Array[int] = [0, 0]
+var _combo_damage: Array[int] = [0, 0]
+var _combo_fade: Array[int] = [0, 0]
+var _font := SystemFont.new()
+
+
+func _init() -> void:
+	_font.font_names = PackedStringArray(["Microsoft YaHei", "Noto Sans CJK SC", "WenQuanYi Zen Hei", "sans-serif"])
+	_canvas.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_canvas.draw.connect(_draw_hud)
+	add_child(_canvas)
+
+
+func reset(dummy_name: String) -> void:
+	_lag = [1000.0, 1000.0]
+	_combo_fade = [0, 0]
+	set_dummy(dummy_name)
+
+
+func set_dummy(dummy_name: String) -> void:
+	_dummy = dummy_name
+
+
+func show_pause(text: String) -> void:
+	_pause = text
+	_canvas.queue_redraw()
+
+
+func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
+	_sim = sim
+	for e in events:
+		if e["type"] == "guard_break":
+			_break_fade = 45
+	_break_fade = maxi(_break_fade - 1, 0)
+	for i in 2:
+		var f := sim.fighters[i]
+		if f.combo_hits > 0:
+			_combo[i] = f.combo_hits
+			_combo_damage[i] = f.combo_damage
+			_combo_fade[i] = 60
+		_combo_fade[i] = maxi(_combo_fade[i] - 1, 0)
+		if sim.fighters[1 - i].combo_hits == 0:
+			_lag[i] = move_toward(_lag[i], f.hp, 8.0)
+	_canvas.queue_redraw()
+
+
+func _draw_hud() -> void:
+	if _sim == null:
+		return
+	var size := _canvas.size
+	for i in 2:
+		_draw_fighter(i, size)
+	if _break_fade > 0:
+		_text(Vector2(0, size.y * 0.3), "破防", 44, Color(1, 0.95, 0.4), size.x)
+	var win := _sim.winner()
+	if win != -1:
+		_text(Vector2(0, size.y * 0.4), "平局" if win == 2 else NAMES[win] + " 胜", 64, Color.WHITE, size.x)
+		_text(Vector2(0, size.y * 0.4 + 44), "按 F2 重开", 22, Color.WHITE, size.x)
+	if _pause != "":
+		_canvas.draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.5))
+		_text(Vector2(0, size.y * 0.5), _pause, 36, Color.WHITE, size.x)
+	_canvas.draw_rect(Rect2(0, size.y - 58, size.x, 58), Color(0, 0, 0, 0.45))
+	var y := size.y - 34
+	for line in HELP.split("\n"):
+		_text(Vector2(0, y), line, 16, Color(0.92, 0.92, 0.92), size.x)
+		y += 23
+	_text(Vector2(0, 92), "陪练：" + _dummy, 16, Color.WHITE, size.x)
+
+
+func _draw_fighter(i: int, size: Vector2) -> void:
+	var f := _sim.fighters[i]
+	var w := size.x * 0.42
+	var x := 24.0 if i == 0 else size.x - 24.0 - w
+	_bar(Rect2(x, 40, w, 22), _lag[i] / 1000.0, Color(0.95, 0.85, 0.5), i, true)
+	_bar(Rect2(x, 40, w, 22), f.hp / 1000.0, Color(0.9, 0.25, 0.2), i, false)
+	_bar(Rect2(x, 66, w, 6), f.guard / 100.0, Color(0.95, 0.95, 0.95), i, true)
+	_bar(Rect2(x, 76, w * 0.6 , 12) if i == 0 else Rect2(x + w * 0.4, 76, w * 0.6, 12), f.chakra / 100.0, Color(0.25, 0.65, 1.0), i, true)
+	for n in FighterState.MAX_SUBS:
+		var cx := x + w * 0.66 + n * 30 if i == 0 else x + w * 0.34 - n * 30
+		_canvas.draw_circle(Vector2(cx, 84), 9, Color(0.35, 0.9, 0.45) if n < f.subs else Color(0.15, 0.15, 0.15, 0.7))
+	_text(Vector2(x, 32), "%s  %d" % [NAMES[i], f.hp], 20, Color.WHITE, w, HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT)
+	if _combo_fade[i] > 0 and _combo[i] > 1:
+		var text := "%d 连击  %d" % [_combo[i], _combo_damage[i]]
+		_text(Vector2(x, 160), text, 34, Color(1, 0.85, 0.3, minf(_combo_fade[i] / 20.0, 1.0)), w, HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT)
+	if debug:
+		var info := "%s %d %s  停顿%d 硬直%d" % [f.action, f.action_frame, f.phase(), f.hitstop, f.stun]
+		if f.action == &"attack":
+			info += "  %s 第%d击" % [f.move_id, f.hit_index + 1]
+		_text(Vector2(x, 118), info, 16, Color.WHITE, w, HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT)
+
+
+func _bar(r: Rect2, ratio: float, color: Color, side: int, back: bool) -> void:
+	if back:
+		_canvas.draw_rect(r, Color(0.08, 0.08, 0.1, 0.75))
+	var w := r.size.x * clampf(ratio, 0.0, 1.0)
+	# 双方血条都向屏幕两侧收缩
+	var x := r.position.x if side == 0 else r.end.x - w
+	_canvas.draw_rect(Rect2(x, r.position.y, w, r.size.y), color)
+
+
+func _text(at: Vector2, text: String, size: int, color: Color, width: float, align := HORIZONTAL_ALIGNMENT_CENTER) -> void:
+	_canvas.draw_string_outline(_font, at, text, align, width, size, 5, Color(0, 0, 0, color.a * 0.8))
+	_canvas.draw_string(_font, at, text, align, width, size, color)

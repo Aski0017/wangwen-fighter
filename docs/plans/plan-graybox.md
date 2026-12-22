@@ -37,6 +37,11 @@
 | `view/match_runner.gd` | 接输入、驱动 sim、通知 view | Claude |
 | `tests/` | 测试，谁写逻辑谁写测试 | 双方 |
 
+## 进度（2026-12-22）
+- 任务 1 到 4、任务 6 已完成，测试 `ALL PASS`。任务 1 的招式数据由 Claude 先填，因为测试需要。
+- 画面用 `view/debug_*.gd` 顶替。任务 5 未做，留给 Codex；接口以本文为准，完成后替换 debug 文件。
+- `FighterData` 多了 `branches` 字段，写明连招从第几击、按什么方向接到哪一招。
+
 ---
 
 ### Task 1: 工程与招式数据（Claude 建工程和读取，Codex 填数据）

@@ -1,0 +1,143 @@
+class_name DebugFighter
+extends Node3D
+## 占位人偶：胶囊身体加手臂，用姿势区分前摇、判定、收招。
+
+var color: Color
+var _body := Node3D.new()
+var _arm := Node3D.new()
+var _weapon: MeshInstance3D
+var _skin: StandardMaterial3D
+var _arm_mat: StandardMaterial3D
+var _range: MeshInstance3D
+var _flash := 0
+
+
+func _init(body_color: Color, weapon_length: float) -> void:
+	color = body_color
+	_skin = _mat(color)
+	_arm_mat = _mat(color.lightened(0.35))
+	add_child(_body)
+	var torso := CapsuleMesh.new()
+	torso.radius = 0.32
+	torso.height = 1.25
+	_add(_body, torso, _skin, Vector3(0, 0.75, 0))
+	var head := SphereMesh.new()
+	head.radius = 0.22
+	head.height = 0.44
+	_add(_body, head, _mat(Color(0.95, 0.85, 0.75)), Vector3(0, 1.6, 0))
+	var nose := BoxMesh.new()
+	nose.size = Vector3(0.3, 0.08, 0.12)
+	_add(_body, nose, _mat(Color(0.1, 0.1, 0.12)), Vector3(0, 1.64, 0.18))
+	_arm.position = Vector3(-0.35, 1.2, 0)
+	_body.add_child(_arm)
+	var arm := BoxMesh.new()
+	arm.size = Vector3(0.16, 0.16, 0.7)
+	_add(_arm, arm, _arm_mat, Vector3(0, 0, 0.35))
+	if weapon_length > 0.0:
+		var blade := BoxMesh.new()
+		blade.size = Vector3(0.3, 0.06, weapon_length)
+		_weapon = _add(_arm, blade, _mat(Color(0.16, 0.17, 0.2)), Vector3(0, 0, 0.6 + weapon_length / 2))
+	var ring := CylinderMesh.new()
+	ring.top_radius = 1.0
+	ring.bottom_radius = 1.0
+	ring.height = 0.02
+	var ring_mat := _mat(Color(1, 0.2, 0.2, 0.3))
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_range = _add(self, ring, ring_mat, Vector3(0, 0.03, 0))
+	_range.visible = false
+
+
+func sync(s: FighterState, debug: bool) -> void:
+	position = s.position
+	rotation.y = s.facing
+	var target := _pose(s)
+	# 停顿时冻结姿势，只做细微抖动
+	if s.hitstop == 0:
+		var weight := 0.7 if s.phase() == "active" else 0.35
+		_arm.rotation = _arm.rotation.lerp(target["arm"], weight)
+		_arm.position.z = lerpf(_arm.position.z, target["reach"], weight)
+		_body.rotation = _body.rotation.lerp(target["body"], 0.35)
+		_body.position = _body.position.lerp(target["offset"], 0.35)
+	elif s.action in [&"hit", &"launched", &"guard_stun"]:
+		_body.position.x = 0.06 if s.hitstop % 2 == 0 else -0.06
+	_flash = maxi(_flash - 1, 0)
+	var emit := Color.BLACK
+	if _flash > 0:
+		emit = Color.WHITE
+	elif s.phase() == "active":
+		emit = Color(0.9, 0.35, 0.1)
+	elif s.action == &"charge":
+		emit = Color(0.1, 0.5, 0.9) * (0.6 + 0.4 * sin(s.action_frame * 0.4))
+	elif s.action == &"guard_broken":
+		emit = Color(0.6, 0.5, 0.0)
+	_skin.emission = emit
+	_arm_mat.emission = emit
+	visible = s.invuln == 0 or s.action == &"step" or s.invuln % 4 < 2
+	_range.visible = debug and s.phase() == "active"
+	if _range.visible:
+		var r := MatchSim.THROW_RANGE if s.action == &"throw" else s.current_hit().reach + MatchSim.BODY_RADIUS
+		_range.scale = Vector3(r, 1, r)
+
+
+func flash() -> void:
+	_flash = 5
+
+
+func _pose(s: FighterState) -> Dictionary:
+	var arm := Vector3(1.1, 0.0, 0.0)
+	var body := Vector3.ZERO
+	var offset := Vector3.ZERO
+	var reach := 0.0
+	var side := 1.0 if s.hit_index % 2 == 0 else -1.0
+	match s.action:
+		&"attack", &"throw":
+			match s.phase():
+				"startup":
+					arm = Vector3(-0.9, -1.5 * side, 0.0)
+					body = Vector3(-0.15, -0.5 * side, 0)
+				"active":
+					arm = Vector3(0.05, 0.25 * side, 0.0)
+					body = Vector3(0.3, 0.45 * side, 0)
+					reach = 0.45
+				"recovery":
+					arm = Vector3(0.8, 0.9 * side, 0.0)
+					body = Vector3(0.15, 0.3 * side, 0)
+		&"move", &"dash":
+			body = Vector3(0.5 if s.action == &"dash" else 0.12, 0, 0)
+		&"step":
+			var local := s.step_dir.rotated(Vector3.UP, -s.facing)
+			body = Vector3(local.z * 0.5, 0, -local.x * 0.5)
+		&"guard", &"guard_stun":
+			arm = Vector3(-0.7, 0.9, 0)
+			body = Vector3(-0.1, 0, 0)
+		&"charge":
+			arm = Vector3(0.6, -0.8, 0)
+			offset.y = -0.12
+		&"hit", &"guard_broken":
+			body = Vector3(-0.45, 0, 0)
+		&"launched":
+			body = Vector3(-1.1, 0, 0)
+			offset.y = 0.2
+		&"down", &"ko":
+			body = Vector3(-PI / 2, 0, 0)
+			offset.y = 0.3
+	return {"arm": arm, "body": body, "offset": offset, "reach": reach}
+
+
+static func _mat(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 0.9
+	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	m.emission_enabled = true
+	m.emission = Color.BLACK
+	return m
+
+
+static func _add(parent: Node3D, mesh: PrimitiveMesh, mat: Material, at: Vector3) -> MeshInstance3D:
+	var n := MeshInstance3D.new()
+	mesh.material = mat
+	n.mesh = mesh
+	n.position = at
+	parent.add_child(n)
+	return n

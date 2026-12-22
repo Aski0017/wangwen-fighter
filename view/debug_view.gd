@@ -1,0 +1,192 @@
+class_name DebugView
+extends Node3D
+## 灰盒画面：场地、人偶、镜头、打击反馈。正式画面由 Codex 的任务 5 替换。
+
+const HALF := MatchSim.ARENA_HALF
+
+var debug := false
+var camera := Camera3D.new()
+var _fighters: Array[DebugFighter] = []
+var _yaw := 0.0
+var _focus := Vector3.ZERO
+var _distance := 9.0
+var _shake := 0
+var _shake_size := 0.0
+var _sounds: Dictionary = {}
+
+
+func _init() -> void:
+	_build_arena()
+	camera.fov = 55.0
+	add_child(camera)
+	_sounds = {
+		"light": _make_sound(0.07, 900.0, 0.35), "heavy": _make_sound(0.2, 260.0, 0.8),
+		"guard": _make_sound(0.05, 1800.0, 0.25), "whoosh": _make_sound(0.16, 420.0, 0.2),
+	}
+
+
+func reset(sim: MatchSim) -> void:
+	for f in _fighters:
+		f.queue_free()
+	_fighters = [DebugFighter.new(Color(0.1, 0.62, 0.55), 1.3), DebugFighter.new(Color(0.42, 0.36, 0.9), 0.0)]
+	for f in _fighters:
+		add_child(f)
+	_yaw = _target_yaw(sim)
+	_shake = 0
+	_place_camera(sim, 1.0)
+	sync(sim, [])
+
+
+func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
+	for i in 2:
+		_fighters[i].sync(sim.fighters[i], debug)
+	for e in events:
+		_on_event(sim, e)
+	_place_camera(sim, 0.12)
+
+
+func _on_event(sim: MatchSim, e: Dictionary) -> void:
+	var i: int = e["attacker"]
+	var at := sim.fighters[1 - i].position + Vector3(0, 1.1, 0)
+	match e["type"]:
+		"hit", "throw":
+			var heavy: bool = e.get("heavy", true)
+			_fighters[1 - i].flash()
+			_burst(at, Color(1.0, 0.75, 0.3), 1.5 if heavy else 0.7)
+			_play("heavy" if heavy else "light")
+			_start_shake(8 if heavy else 3, 0.22 if heavy else 0.05)
+			_rumble(1 - i, heavy)
+		"guard":
+			_burst(at, Color(0.4, 0.75, 1.0), 0.5)
+			_play("guard")
+		"guard_break":
+			_burst(at, Color(1.0, 0.95, 0.3), 1.8)
+			_play("heavy")
+			_start_shake(8, 0.15)
+		"substitute":
+			_burst(sim.fighters[i].position + Vector3(0, 1, 0), Color(0.9, 0.9, 0.95), 1.4)
+			_burst(sim.fighters[1 - i].position + sim.fighters[1 - i].forward() * 1.5 + Vector3(0, 1, 0), Color(0.9, 0.9, 0.95), 1.4)
+			_play("whoosh")
+		"dash":
+			_burst(sim.fighters[i].position + Vector3(0, 0.4, 0), Color(0.3, 0.7, 1.0), 0.9)
+			_play("whoosh")
+
+
+func _target_yaw(sim: MatchSim) -> float:
+	var d := sim.fighters[1].position - sim.fighters[0].position
+	return atan2(d.x, d.z)
+
+
+## 镜头在玩家一后上方，两人都留在画面内。
+func _place_camera(sim: MatchSim, weight: float) -> void:
+	var a := sim.fighters[0].position
+	var b := sim.fighters[1].position
+	var gap := Vector2(a.x - b.x, a.z - b.z).length()
+	if gap > 1.0:
+		_yaw = lerp_angle(_yaw, _target_yaw(sim), weight * 0.6)
+	_focus = _focus.lerp(a.lerp(b, 0.5 - gap * 0.006) + Vector3(0, 1.0, 0), weight * 1.5 if weight < 0.6 else 1.0)
+	_distance = lerpf(_distance, 4.8 + gap * 0.78, weight)
+	var pitch := deg_to_rad(16.0 + gap * 0.35)
+	# 稍微偏到一侧，避免玩家一挡住对手
+	var angle := _yaw + deg_to_rad(24.0)
+	var back := Vector3(-sin(angle) * cos(pitch), sin(pitch), -cos(angle) * cos(pitch))
+	camera.position = _focus + back * _distance
+	if _shake > 0:
+		_shake -= 1
+		camera.position += Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * _shake_size
+	camera.look_at_from_position(camera.position, _focus)
+
+
+func _start_shake(frames: int, size: float) -> void:
+	_shake = frames
+	_shake_size = size
+
+
+func _rumble(player: int, heavy: bool) -> void:
+	var pads := Input.get_connected_joypads()
+	if player < pads.size():
+		Input.start_joy_vibration(pads[player], 0.3, 0.8 if heavy else 0.2, 0.18 if heavy else 0.08)
+
+
+func _burst(at: Vector3, color: Color, size: float) -> void:
+	var m := MeshInstance3D.new()
+	var s := SphereMesh.new()
+	s.radius = 0.5
+	s.height = 1.0
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(color, 0.85)
+	s.material = mat
+	m.mesh = s
+	m.position = at
+	m.scale = Vector3.ONE * 0.2
+	add_child(m)
+	var t := create_tween().set_parallel()
+	t.tween_property(m, "scale", Vector3.ONE * size, 0.14).set_ease(Tween.EASE_OUT)
+	t.tween_property(mat, "albedo_color:a", 0.0, 0.2)
+	t.chain().tween_callback(m.queue_free)
+
+
+func _play(sound: String) -> void:
+	var p := AudioStreamPlayer.new()
+	p.stream = _sounds[sound]
+	add_child(p)
+	p.finished.connect(p.queue_free)
+	p.play()
+
+
+## 用噪声加低频音合成占位音效，不依赖素材文件。
+func _make_sound(seconds: float, freq: float, volume: float) -> AudioStreamWAV:
+	var rate := 22050
+	var bytes := PackedByteArray()
+	var count := int(seconds * rate)
+	bytes.resize(count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1
+	var low := 0.0
+	for n in count:
+		var t := float(n) / rate
+		var fade := pow(1.0 - float(n) / count, 2.0)
+		low = lerpf(low, rng.randf_range(-1, 1), clampf(freq / 3000.0, 0.05, 1.0))
+		var v := (low * 1.2 + 0.6 * sin(TAU * freq * 0.35 * t)) * fade * volume
+		bytes.encode_s16(n * 2, int(clampf(v, -1.0, 1.0) * 32000))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.data = bytes
+	return w
+
+
+func _build_arena() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.66, 0.77, 0.87)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.75, 0.8, 0.9)
+	env.ambient_light_energy = 0.35
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-55, 35, 0)
+	sun.light_energy = 0.75
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 60.0
+	add_child(sun)
+	var floor_mesh := BoxMesh.new()
+	floor_mesh.size = Vector3(HALF * 2, 1, HALF * 2)
+	DebugFighter._add(self, floor_mesh, DebugFighter._mat(Color(0.62, 0.61, 0.58)), Vector3(0, -0.5, 0))
+	var line_mat := DebugFighter._mat(Color(0.5, 0.49, 0.47))
+	for n in range(-7, 8):
+		for flip: bool in [false, true]:
+			var line := BoxMesh.new()
+			line.size = Vector3(0.05, 0.02, HALF * 2) if flip else Vector3(HALF * 2, 0.02, 0.05)
+			DebugFighter._add(self, line, line_mat, Vector3(n * 2, 0.0, 0) if flip else Vector3(0, 0.0, n * 2))
+	var wall_mat := DebugFighter._mat(Color(0.35, 0.6, 0.85, 0.22))
+	wall_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	for side: float in [-1.0, 1.0]:
+		for flip: bool in [false, true]:
+			var wall := BoxMesh.new()
+			wall.size = Vector3(0.1, 2.5, HALF * 2) if flip else Vector3(HALF * 2, 2.5, 0.1)
+			DebugFighter._add(self, wall, wall_mat, Vector3(side * HALF, 1.25, 0) if flip else Vector3(0, 1.25, side * HALF))

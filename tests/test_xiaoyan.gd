@@ -217,6 +217,7 @@ func test_combo_into_blink_continues() -> void:
 	var best := 0
 	var plan: Array = [["chakra"], [], ["attack"], []]
 	var n := 0
+	var blinked := false
 	for t in 100:
 		var f := m.fighters[0]
 		var keys: Array = []
@@ -227,10 +228,12 @@ func test_combo_into_blink_continues() -> void:
 			keys = plan[n]
 			dir = Vector2(1, 0)
 			n += 1
-		elif n >= plan.size() and t % 4 < 2:
+		elif blinked and t % 4 < 2:
 			keys = ["attack"]
-		m.tick([_in(keys, dir), _in()])
+		var events := m.tick([_in(keys, dir), _in()])
+		blinked = blinked or "blink" in _types(events)
 		best = maxi(best, f.combo_hits)
+	ok(blinked, "三千雷动确实发动")
 	ok(best >= 4, "三千雷动绕背后连招不断，实际 %d" % best)
 
 

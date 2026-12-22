@@ -39,6 +39,10 @@ var chain_locked := false
 ## 受击与防御计时
 var stun := 0
 var invuln := 0
+## 这套连招已打满伤害上限，起身前不再挨打
+var combo_over := false
+## 破防后还没恢复行动
+var guard_crushed := false
 var since_hit := 9999
 var since_sub := 9999
 var since_guard := 9999
@@ -56,6 +60,8 @@ var unarmed := false
 ## 觉醒剩余帧数，0 为未觉醒；每局只能觉醒一次
 var awaken_timer := 0
 var awaken_used := false
+## 觉醒奥义已放出，收招后结束觉醒
+var awaken_spent := false
 var burn_timer := 0
 var cinematic_timer := 0
 var cinematic_damage := 0

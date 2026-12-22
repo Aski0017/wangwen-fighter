@@ -36,8 +36,17 @@ static func from_dict(d: Dictionary, where: String) -> FighterData:
 			if hit == null:
 				return null
 			hits.append(hit)
+		if hits.is_empty():
+			push_error("%s %s 没有任何一击" % [where, move_id])
+			return null
 		data.moves[move_id] = hits
+	if not data.moves.has("combo_1"):
+		push_error("%s 缺少起手连招 combo_1" % where)
+		return null
 	for b: Dictionary in d.get("branches", []):
+		if not b.has("command") or not b.has("at"):
+			push_error("%s 的分支缺少 command 或 at：%s" % [where, b])
+			return null
 		if not data.moves.has(b.get("move", "")):
 			push_error("%s 的分支指向不存在的招式：%s" % [where, b.get("move", "")])
 			return null

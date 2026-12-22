@@ -103,6 +103,11 @@ func _judge() -> int:
 	return 0 if dead_1 else -1
 
 
+## 换人操作时调用：丢掉还没执行的指令和组合键，已经开始的动作照常进行。
+func clear_input(player: int) -> void:
+	_buffers[player] = InputBuffer.new()
+
+
 func tick(inputs: Array[InputFrame]) -> Array[Dictionary]:
 	_events = []
 	frame += 1

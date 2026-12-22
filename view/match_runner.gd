@@ -65,6 +65,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F3:
 				dummy = ((dummy + 1) % Dummy.size()) as Dummy
 				_new_cpu()
+				sim.clear_input(1)
 				hud.set_dummy(DUMMY_NAMES[dummy])
 			KEY_F4:
 				if sim.winner() == -1:

@@ -3,7 +3,7 @@ extends CanvasLayer
 ## 灰盒界面：血条、灵力、防御槽、替身格、连击数和操作提示。
 
 const NAMES: Array[String] = ["萧炎", "唐三"]
-const HELP := "WASD 移动  J 攻击  K 跳（带方向为闪步）  空格 防御  L 替身  I 灵力（长按蓄力）  I→K 冲刺  空格+J 投技\n连招分支：萧炎 JJJ 后 W+J，JJ 后 K+J　｜　F1 判定范围  F2 重开  F3 换陪练  Esc 暂停"
+const HELP := "WASD 移动  J 攻击  K 跳（带方向为闪步）  空格 防御  L 替身  I 灵力（长按蓄力）  I→K 冲刺  空格+J 投技  O 觉醒\n萧炎：I→J 焰分噬浪尺（按住 J 蓄力）  I→方向+J 三千雷动  I→I→J 奥义  空格+U 卸尺  ｜  JJJ→W+J 八极崩  JJ→K+J 腾空\nF1 判定范围  F2 重开  F3 换陪练  F4 练觉醒（血降到 39%，灵力回满）  Esc 暂停"
 
 var debug := false
 var _canvas := Control.new()
@@ -11,6 +11,9 @@ var _sim: MatchSim
 var _dummy := ""
 var _pause := ""
 var _break_fade := 0
+var _title := ""
+var _title_fade := 0
+var _hint_fade := 0
 var _lag: Array[float] = [1000.0, 1000.0]
 var _combo: Array[int] = [0, 0]
 var _combo_damage: Array[int] = [0, 0]
@@ -46,6 +49,19 @@ func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
 	for e in events:
 		if e["type"] == "guard_break":
 			_break_fade = 45
+		elif e["type"] == "special":
+			_title = e["name"]
+			_title_fade = 55
+		elif e["type"] == "awaken":
+			_title = "觉醒·毁灭火体"
+			_title_fade = 90
+		elif e["type"] == "cinematic":
+			_title = e["name"]
+			_title_fade = e["frames"]
+		elif e["type"] == "no_chakra" and e["attacker"] == 0:
+			_hint_fade = 40
+	_title_fade = maxi(_title_fade - 1, 0)
+	_hint_fade = maxi(_hint_fade - 1, 0)
 	_break_fade = maxi(_break_fade - 1, 0)
 	for i in 2:
 		var f := sim.fighters[i]
@@ -65,6 +81,10 @@ func _draw_hud() -> void:
 	var size := _canvas.size
 	for i in 2:
 		_draw_fighter(i, size)
+	if _title_fade > 0:
+		_text(Vector2(0, size.y * 0.8), _title, 52, Color(1, 0.93, 0.8, minf(_title_fade / 15.0, 1.0)), size.x)
+	if _hint_fade > 0:
+		_text(Vector2(24, 128), "灵力不足", 22, Color(0.5, 0.8, 1.0), 300, HORIZONTAL_ALIGNMENT_LEFT)
 	if _break_fade > 0:
 		_text(Vector2(0, size.y * 0.3), "破防", 44, Color(1, 0.95, 0.4), size.x)
 	var win := _sim.winner()
@@ -74,8 +94,8 @@ func _draw_hud() -> void:
 	if _pause != "":
 		_canvas.draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.5))
 		_text(Vector2(0, size.y * 0.5), _pause, 36, Color.WHITE, size.x)
-	_canvas.draw_rect(Rect2(0, size.y - 58, size.x, 58), Color(0, 0, 0, 0.45))
-	var y := size.y - 34
+	_canvas.draw_rect(Rect2(0, size.y - 80, size.x, 80), Color(0, 0, 0, 0.45))
+	var y := size.y - 56
 	for line in HELP.split("\n"):
 		_text(Vector2(0, y), line, 16, Color(0.92, 0.92, 0.92), size.x)
 		y += 23
@@ -94,6 +114,11 @@ func _draw_fighter(i: int, size: Vector2) -> void:
 		var cx := x + w * 0.66 + n * 30 if i == 0 else x + w * 0.34 - n * 30
 		_canvas.draw_circle(Vector2(cx, 84), 9, Color(0.35, 0.9, 0.45) if n < f.subs else Color(0.15, 0.15, 0.15, 0.7))
 	_text(Vector2(x, 32), "%s  %d" % [NAMES[i], f.hp], 20, Color.WHITE, w, HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT)
+	var align := HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT
+	if f.awakened():
+		_bar(Rect2(x, 94, w * 0.6, 5) if i == 0 else Rect2(x + w * 0.4, 94, w * 0.6, 5), float(f.awaken_timer) / MatchSim.AWAKEN_DURATION, Color(1.0, 0.5, 0.1), i, true)
+	elif f.can_awaken() and _sim.frame % 40 < 28:
+		_text(Vector2(x, 200), "可觉醒（按 O）" if i == 0 else "可觉醒", 24, Color(1.0, 0.6, 0.2), w, align)
 	if _combo_fade[i] > 0 and _combo[i] > 1:
 		var text := "%d 连击  %d" % [_combo[i], _combo_damage[i]]
 		_text(Vector2(x, 160), text, 34, Color(1, 0.85, 0.3, minf(_combo_fade[i] / 20.0, 1.0)), w, HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT)

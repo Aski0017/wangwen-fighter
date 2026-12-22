@@ -6,6 +6,7 @@ const MAX_HP := 1000
 const MAX_CHAKRA := 100
 const MAX_GUARD := 100
 const MAX_SUBS := 4
+const AWAKEN_PERCENT := 40
 
 var data: FighterData
 var hp := MAX_HP
@@ -18,7 +19,8 @@ var position := Vector3.ZERO
 var velocity := Vector3.ZERO
 ## 弧度，正前方为 forward()
 var facing := 0.0
-## idle move jump step dash charge attack throw guard guard_stun guard_broken hit launched down getup ko
+## idle move jump special stance awaken cinematic
+##  step dash charge attack throw guard guard_stun guard_broken hit launched down getup ko
 var action: StringName = &"idle"
 ## 当前动作进行到第几帧，从 1 开始
 var action_frame := 0
@@ -46,6 +48,18 @@ var step_dir := Vector3.ZERO
 var delayed_damage := 0
 var delayed_timer := 0
 
+## 正在使用的技能或奥义；蓄力已进行的帧数
+var special: SpecialData
+var charged := 0
+## 卸下玄重尺
+var unarmed := false
+## 觉醒剩余帧数，0 为未觉醒；每局只能觉醒一次
+var awaken_timer := 0
+var awaken_used := false
+var burn_timer := 0
+var cinematic_timer := 0
+var cinematic_damage := 0
+
 
 func forward() -> Vector3:
 	return Vector3(sin(facing), 0.0, cos(facing))
@@ -72,16 +86,41 @@ func current_hit() -> HitData:
 	return data.moves[move_id][hit_index]
 
 
+func awakened() -> bool:
+	return awaken_timer > 0
+
+
+func can_awaken() -> bool:
+	return data.specials.has("awaken_ultimate") and not awaken_used and hp > 0 and hp * 100 < MAX_HP * AWAKEN_PERCENT
+
+
+func light() -> bool:
+	return unarmed or awakened()
+
+
+func hit_startup() -> int:
+	return current_hit().startup * 8 / 10 if light() else current_hit().startup
+
+
+func hit_reach() -> float:
+	if awakened():
+		return 2.6
+	return maxf(current_hit().reach * 0.65, 1.6) if unarmed else current_hit().reach
+
+
 ## 当前动作的阶段："startup"、"active"、"recovery"，非攻击时为空。
 func phase() -> String:
 	var startup := 0
 	var active := 0
 	if action == &"attack":
-		startup = current_hit().startup
+		startup = hit_startup()
 		active = current_hit().active
 	elif action == &"throw":
 		startup = MatchSim.THROW_STARTUP
 		active = MatchSim.THROW_ACTIVE
+	elif action == &"special":
+		startup = special.startup
+		active = special.active
 	else:
 		return ""
 	if action_frame <= startup:

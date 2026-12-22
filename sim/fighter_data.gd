@@ -7,6 +7,8 @@ var id: String
 var moves: Dictionary = {}
 ## 连招分支：{"command": 指令, "at": 从第几击之后（已打出的击数）, "move": 招式 id}
 var branches: Array[Dictionary] = []
+## 招式槽 → SpecialData
+var specials: Dictionary = {}
 
 
 static func load_file(path: String) -> FighterData:
@@ -40,6 +42,11 @@ static func from_dict(d: Dictionary, where: String) -> FighterData:
 			push_error("%s 的分支指向不存在的招式：%s" % [where, b.get("move", "")])
 			return null
 		data.branches.append(b)
+	for slot: String in d.get("specials", {}):
+		var special := SpecialData.from_dict(d["specials"][slot], "%s %s" % [where, slot])
+		if special == null:
+			return null
+		data.specials[slot] = special
 	return data
 
 

@@ -67,6 +67,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				dummy = ((dummy + 1) % Dummy.size()) as Dummy
 				_dummy_plan.clear()
 				hud.set_dummy(DUMMY_NAMES[dummy])
+			KEY_F4:
+				if sim.winner() == -1:
+					sim.fighters[0].hp = 390
+					sim.fighters[0].chakra = FighterState.MAX_CHAKRA
+					sim.fighters[0].awaken_used = false
 			KEY_ESCAPE:
 				_set_paused(not get_tree().paused, "已暂停")
 	var pad := event as InputEventJoypadButton

@@ -13,6 +13,9 @@ var _distance := 9.0
 var _shake := 0
 var _shake_size := 0.0
 var _sounds: Dictionary = {}
+var _shots: Dictionary = {}
+var _lotus: Lotus
+var _cinematic_length := 1
 
 
 func _init() -> void:
@@ -31,6 +34,10 @@ func reset(sim: MatchSim) -> void:
 	_fighters = [DebugFighter.new(Color(0.1, 0.62, 0.55), 1.3), DebugFighter.new(Color(0.42, 0.36, 0.9), 0.0)]
 	for f in _fighters:
 		add_child(f)
+	for node: Node3D in _shots.values():
+		node.queue_free()
+	_shots.clear()
+	_drop_lotus()
 	_yaw = _target_yaw(sim)
 	_shake = 0
 	_place_camera(sim, 1.0)
@@ -42,7 +49,79 @@ func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
 		_fighters[i].sync(sim.fighters[i], debug)
 	for e in events:
 		_on_event(sim, e)
-	_place_camera(sim, 0.12)
+	_sync_projectiles(sim)
+	if not _sync_cinematic(sim):
+		_place_camera(sim, 0.12)
+
+
+func _sync_projectiles(sim: MatchSim) -> void:
+	for p: Projectile in _shots.keys():
+		if not sim.projectiles.has(p):
+			(_shots[p] as Node3D).queue_free()
+			_shots.erase(p)
+	for p in sim.projectiles:
+		if not _shots.has(p):
+			_shots[p] = _make_ring(p.special.radius) if p.special.hits > 1 else _make_wave(p)
+			add_child(_shots[p])
+		var node: Node3D = _shots[p]
+		node.position = p.position + Vector3(0, 0.9, 0)
+		if p.special.hits > 1:
+			node.rotation.y += 0.25
+
+
+## 奥义演出时镜头围着两人转，火莲在中间成形。返回是否正在演出。
+func _sync_cinematic(sim: MatchSim) -> bool:
+	for i in 2:
+		var f := sim.fighters[i]
+		if f.action != &"cinematic" or f.cinematic_timer == 0:
+			continue
+		var progress := 1.0 - float(f.cinematic_timer) / _cinematic_length
+		var foe := sim.fighters[1 - i].position
+		var center := f.position.lerp(foe, 0.5) + Vector3(0, 1.0, 0)
+		if _lotus != null:
+			_lotus.position = f.position.lerp(foe, 0.35 + 0.65 * smoothstep(0.35, 0.65, progress)) + Vector3(0, 0.8, 0)
+			_lotus.show_progress(progress)
+		var angle := f.facing + PI * 0.65 + progress * 1.4
+		var radius := 3.4 + f.position.distance_to(foe) * 0.75 + 5.0 * smoothstep(0.65, 1.0, progress)
+		camera.look_at_from_position(center + Vector3(sin(angle) * radius, 0.8 + progress * 1.5, cos(angle) * radius), center)
+		return true
+	return false
+
+
+func _drop_lotus() -> void:
+	if _lotus != null:
+		_lotus.queue_free()
+		_lotus = null
+
+
+func _make_wave(p: Projectile) -> Node3D:
+	var node := Node3D.new()
+	node.rotation.y = atan2(p.direction.x, p.direction.z)
+	var mesh := PrismMesh.new()
+	mesh.size = Vector3(1.8, 1.6, 0.25)
+	DebugFighter._add(node, mesh, _glow(Color(0.2, 1.0, 0.75) if not p.guard_crush else Color(1.0, 0.6, 0.15), 0.85), Vector3.ZERO).rotation_degrees.x = 90
+	return node
+
+
+func _make_ring(radius: float) -> Node3D:
+	var node := Node3D.new()
+	var colors: Array[Color] = [Color(0.2, 0.9, 0.7), Color(1.0, 0.45, 0.1), Color(0.95, 0.95, 1.0), Color(0.7, 0.3, 1.0)]
+	for n in 24:
+		var ball := SphereMesh.new()
+		ball.radius = 0.38
+		ball.height = 0.76
+		var a := TAU * n / 24
+		DebugFighter._add(node, ball, _glow(colors[n % 4], 0.8), Vector3(cos(a) * radius, 0.15 * sin(a * 3), sin(a) * radius))
+	return node
+
+
+func _glow(color: Color, alpha: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(color, alpha)
+	return m
 
 
 func _on_event(sim: MatchSim, e: Dictionary) -> void:
@@ -67,6 +146,36 @@ func _on_event(sim: MatchSim, e: Dictionary) -> void:
 			_burst(sim.fighters[i].position + Vector3(0, 1, 0), Color(0.9, 0.9, 0.95), 1.4)
 			_burst(sim.fighters[1 - i].position + sim.fighters[1 - i].forward() * 1.5 + Vector3(0, 1, 0), Color(0.9, 0.9, 0.95), 1.4)
 			_play("whoosh")
+		"blink":
+			_burst(sim.fighters[i].position + Vector3(0, 1, 0), Color(0.6, 0.8, 1.0), 1.6)
+			_play("whoosh")
+		"special":
+			_play("whoosh")
+			if e["name"] == "黄泉天怒":
+				_play("heavy")
+		"awaken":
+			_burst(sim.fighters[i].position + Vector3(0, 1, 0), Color(1.0, 0.5, 0.1), 5.0)
+			_play("heavy")
+			_start_shake(20, 0.12)
+		"clash":
+			_burst(sim.fighters[0].position.lerp(sim.fighters[1].position, 0.5) + Vector3(0, 1, 0), Color.WHITE, 5.0)
+			_play("heavy")
+			_start_shake(14, 0.3)
+		"cinematic":
+			_cinematic_length = e["frames"]
+			_drop_lotus()
+			var dark: bool = e["name"] == "毁灭火莲"
+			_lotus = Lotus.new(Color(0.75, 0.2, 1.0) if dark else Color(0.25, 1.0, 0.8), Color(0.95, 0.15, 0.1) if dark else Color(1.0, 0.95, 0.9))
+			add_child(_lotus)
+			_play("heavy")
+		"cinematic_end":
+			_drop_lotus()
+			_yaw = _target_yaw(sim)
+			_place_camera(sim, 1.0)
+			_burst(at, Color(1.0, 0.95, 0.85), 9.0)
+			_play("heavy")
+			_start_shake(20, 0.35)
+			_rumble(1 - i, true)
 		"dash":
 			_burst(sim.fighters[i].position + Vector3(0, 0.4, 0), Color(0.3, 0.7, 1.0), 0.9)
 			_play("whoosh")

@@ -27,8 +27,11 @@ const HIT_ANGLE_COS := 0.3
 const HIT_HEIGHT := 1.6
 const HITSTOP_LIGHT := 4
 const HITSTOP_HEAVY := 8
+const HITSTOP_ULTIMATE := 14
 ## 攻击方收招后仍领先这么多帧
 const HIT_ADVANTAGE := 4
+## 取消连招时，对手硬直至少延长到技能前摇之后这么多帧，保证接得上
+const CANCEL_STUN := 18
 const COMBO_CAP := 250
 const CHAKRA_PER_HIT := 3
 
@@ -46,11 +49,26 @@ const SUB_DISTANCE := 1.5
 const SUB_INVULN := 20
 const SUB_REGEN_DELAY := 840
 const SUB_REGEN_EVERY := 60
+const STANCE_FRAMES := 18
+const LIGHT_SPEED := 1.25
+const AWAKEN_FRAMES := 40
+const AWAKEN_DURATION := 1200
+const AWAKEN_DAMAGE_PERCENT := 130
+const BURN_DURATION := 180
+const BURN_EVERY := 30
+const BURN_DAMAGE := 5
+const ULTIMATE_COMBO_PERCENT := 65
+const ULTIMATE_GUARD_DAMAGE := 50
+const PROJECTILE_HIT_EVERY := 6
+const PROJECTILE_MAX_AGE := 90
 const DOWN_FRAMES := 30
 const GETUP_FRAMES := 20
 
+const UNTOUCHABLE: Array[StringName] = [&"down", &"getup", &"ko", &"cinematic"]
+
 var fighters: Array[FighterState] = []
 var frame := 0
+var projectiles: Array[Projectile] = []
 var _buffers: Array[InputBuffer] = []
 var _events: Array[Dictionary] = []
 
@@ -97,6 +115,7 @@ func tick(inputs: Array[InputFrame]) -> Array[Dictionary]:
 		else:
 			_step(i, frames[i])
 	_resolve_hits()
+	_tick_projectiles()
 	_tick_delayed()
 	_separate()
 	for i in 2:
@@ -128,6 +147,18 @@ func _step(i: int, input: InputFrame) -> void:
 			_dash(i)
 		&"attack":
 			_attack(i)
+		&"special":
+			_special(i, input)
+		&"stance":
+			if f.action_frame >= STANCE_FRAMES:
+				f.unarmed = not f.unarmed
+				_events.append({"type": "stance", "attacker": i})
+				_to_neutral(f)
+		&"awaken":
+			if f.action_frame >= AWAKEN_FRAMES:
+				_to_neutral(f)
+		&"cinematic":
+			_cinematic(i)
 		&"throw":
 			if f.action_frame >= THROW_STARTUP + THROW_ACTIVE + THROW_RECOVERY:
 				_to_neutral(f)
@@ -167,14 +198,15 @@ func _neutral(i: int, input: InputFrame) -> void:
 			f.chakra = mini(f.chakra + 2, FighterState.MAX_CHAKRA)
 	elif input.move.length() > 0.2:
 		_keep_action(f, &"move")
-		f.position += _world_dir(i, input.move) * WALK_SPEED * TICK
+		f.position += _world_dir(i, input.move) * WALK_SPEED * (LIGHT_SPEED if f.light() else 1.0) * TICK
 	else:
 		_keep_action(f, &"idle")
 
 
 func _start_command(i: int, input: InputFrame) -> bool:
 	var f := fighters[i]
-	match _buffers[i].consume():
+	var command := _buffers[i].consume()
+	match command:
 		&"attack", &"attack_forward", &"attack_back", &"attack_up":
 			_start_attack(i, "combo_1", 0)
 		&"throw":
@@ -197,6 +229,20 @@ func _start_command(i: int, input: InputFrame) -> bool:
 			f.chakra -= DASH_COST
 			f.set_action(&"dash")
 			_events.append({"type": "dash", "attacker": i})
+		&"skill_1", &"skill_2", &"ultimate":
+			return _start_special(i, command)
+		&"trait":
+			if f.data.id != "xiaoyan" or f.awakened():
+				return false
+			f.set_action(&"stance")
+		&"awaken":
+			if not f.can_awaken():
+				return false
+			f.awaken_used = true
+			f.awaken_timer = AWAKEN_DURATION
+			f.invuln = AWAKEN_FRAMES
+			f.set_action(&"awaken")
+			_events.append({"type": "awaken", "attacker": i})
 		_:
 			return false
 	return true
@@ -239,10 +285,20 @@ func _dash(i: int) -> void:
 func _attack(i: int) -> void:
 	var f := fighters[i]
 	var hit := f.current_hit()
-	if f.action_frame <= hit.startup:
-		_track(f, fighters[1 - i], hit.reach)
+	var startup := f.hit_startup()
+	if f.action_frame <= startup:
+		_track(f, fighters[1 - i], f.hit_reach())
+	# 打中后任何时候都能用灵力取消，接技能或奥义
+	var cancel := _buffers[i].peek()
+	if f.hit_done and not f.chain_locked and cancel in [&"skill_1", &"skill_2", &"ultimate"]:
+		_buffers[i].consume()
+		if _start_special(i, cancel):
+			var t := fighters[1 - i]
+			if t.action == &"hit":
+				t.stun = maxi(t.stun, f.special.startup + CANCEL_STUN)
+			return
 	var done := f.hit_index + 1
-	if f.action_frame > hit.startup + hit.active and not f.chain_locked:
+	if f.action_frame > startup + hit.active and not f.chain_locked:
 		var command := _buffers[i].peek()
 		if command in [&"attack", &"attack_forward", &"attack_back", &"attack_up"]:
 			var next := f.data.next_move(f.move_id, done, command)
@@ -250,7 +306,7 @@ func _attack(i: int) -> void:
 				_buffers[i].consume()
 				_start_attack(i, next, done)
 				return
-	if f.action_frame >= hit.startup + hit.active + hit.recovery:
+	if f.action_frame >= startup + hit.active + hit.recovery:
 		_to_neutral(f)
 
 
@@ -289,12 +345,20 @@ func _resolve_hits() -> void:
 	for i in landed:
 		var f := fighters[i]
 		f.hit_done = true
-		attacks.append({"i": i, "throw": f.action == &"throw", "hit": f.current_hit(), "guarded": _is_guarding(fighters[1 - i], f)})
+		attacks.append({"i": i, "throw": f.action == &"throw", "hit": f.current_hit(), "special": f.special if f.action == &"special" else null, "guarded": _is_guarding(fighters[1 - i], f.position)})
+	if attacks.size() == 2 and _starts_cinematic(attacks[0]) and _starts_cinematic(attacks[1]):
+		_clash()
+		return
 	for a in attacks:
-		if a["throw"]:
+		# 同帧的另一方已进入奥义演出，这一击作废
+		if fighters[a["i"]].action == &"cinematic":
+			continue
+		if a["special"] != null:
+			_apply_special(a["i"], a["special"], fighters[a["i"]].forward(), a["guarded"], false)
+		elif a["throw"]:
 			_apply_throw(a["i"])
 		elif a["guarded"]:
-			_apply_guard(a["i"], a["hit"])
+			_apply_guard(a["i"], (a["hit"] as HitData).damage, fighters[a["i"]].forward())
 		else:
 			_apply_hit(a["i"], a["hit"])
 
@@ -302,32 +366,38 @@ func _resolve_hits() -> void:
 func _connects(f: FighterState, target: FighterState) -> bool:
 	if f.hit_done or f.phase() != "active" or f.hitstop > 0:
 		return false
-	if target.invuln > 0 or target.hp <= 0 or target.action in [&"down", &"getup", &"ko"]:
+	if target.invuln > 0 or target.hp <= 0 or target.action in UNTOUCHABLE:
 		return false
 	var to := target.position - f.position
 	var flat := Vector3(to.x, 0, to.z)
 	if absf(to.y) > HIT_HEIGHT:
 		return false
+	if f.action == &"special":
+		if f.special.kind == "nova":
+			return flat.length() <= f.special.radius
+		if f.special.kind != "strike":
+			return false
 	if flat.length() > 0.9 and f.forward().dot(flat.normalized()) < HIT_ANGLE_COS:
 		return false
 	if f.action == &"throw":
 		return flat.length() <= THROW_RANGE and not target.airborne() and target.action != &"hit"
-	return flat.length() <= f.current_hit().reach + BODY_RADIUS
+	if f.action == &"special":
+		return flat.length() <= f.special.reach + BODY_RADIUS
+	return flat.length() <= f.hit_reach() + BODY_RADIUS
 
 
-func _is_guarding(f: FighterState, attacker: FighterState) -> bool:
+func _is_guarding(f: FighterState, from: Vector3) -> bool:
 	if not f.action in [&"guard", &"guard_stun"]:
 		return false
-	var to := attacker.position - f.position
+	var to := from - f.position
 	return f.forward().dot(Vector3(to.x, 0, to.z).normalized()) > 0.0
 
 
-func _apply_guard(i: int, hit: HitData) -> void:
-	var f := fighters[i]
+func _apply_guard(i: int, guard_damage: int, dir: Vector3) -> void:
 	var t := fighters[1 - i]
 	_set_hitstop(HITSTOP_LIGHT)
-	t.guard = maxi(t.guard - hit.damage, 0)
-	t.velocity = f.forward() * 3.0
+	t.guard = maxi(t.guard - guard_damage, 0)
+	t.velocity = dir * 3.0
 	if t.guard == 0:
 		t.stun = GUARD_BREAK_STUN
 		t.set_action(&"guard_broken")
@@ -342,14 +412,28 @@ func _apply_hit(i: int, hit: HitData) -> void:
 	var f := fighters[i]
 	var t := fighters[1 - i]
 	var dir := f.forward()
-	var dealt := _deal(i, hit.damage)
+	var dealt := _deal(i, hit.damage * AWAKEN_DAMAGE_PERCENT / 100 if f.awakened() else hit.damage)
 	f.chakra = mini(f.chakra + CHAKRA_PER_HIT, FighterState.MAX_CHAKRA)
 	t.seeds = mini(t.seeds + hit.seeds, 3)
 	t.since_hit = 0
 	t.face(f.position)
+	var stun := maxi(hit.active + hit.recovery + HIT_ADVANTAGE, hit.delayed_frames + 5 if hit.delayed_damage > 0 else 0)
+	_react(i, hit.effect, stun, dir)
+	_burn(i)
+	if hit.delayed_damage > 0:
+		t.delayed_damage = hit.delayed_damage
+		t.delayed_timer = hit.delayed_frames
+	_set_hitstop(HITSTOP_HEAVY if hit.heavy else HITSTOP_LIGHT)
+	_events.append({"type": "hit", "attacker": i, "damage": dealt, "heavy": hit.heavy})
+
+
+## 受击方的动作：硬直、挑空、击飞、砸落或拉近。
+func _react(i: int, wanted: String, stun: int, dir: Vector3) -> void:
+	var f := fighters[i]
+	var t := fighters[1 - i]
 	var was_air := t.airborne()
-	t.stun = maxi(hit.active + hit.recovery + HIT_ADVANTAGE, hit.delayed_frames + 5 if hit.delayed_damage > 0 else 0)
-	var effect := hit.effect
+	t.stun = stun
+	var effect := wanted
 	if t.hp <= 0 or f.combo_damage >= COMBO_CAP:
 		effect = "knockback"
 	match effect:
@@ -369,11 +453,11 @@ func _apply_hit(i: int, hit: HitData) -> void:
 			else:
 				t.velocity = dir * 2.0
 				t.set_action(&"hit")
-	if hit.delayed_damage > 0:
-		t.delayed_damage = hit.delayed_damage
-		t.delayed_timer = hit.delayed_frames
-	_set_hitstop(HITSTOP_HEAVY if hit.heavy else HITSTOP_LIGHT)
-	_events.append({"type": "hit", "attacker": i, "damage": dealt, "heavy": hit.heavy})
+
+
+func _burn(i: int) -> void:
+	if fighters[i].awakened():
+		fighters[1 - i].burn_timer = BURN_DURATION
 
 
 func _apply_throw(i: int) -> void:
@@ -431,6 +515,171 @@ func _in_combo(f: FighterState) -> bool:
 	return f.action in [&"hit", &"launched", &"guard_broken"]
 
 
+# ---- 技能与奥义 ----
+
+func _start_special(i: int, command: StringName) -> bool:
+	var f := fighters[i]
+	var special: SpecialData = f.data.specials.get(("awaken_" if f.awakened() else "") + command)
+	if special == null:
+		return false
+	if f.chakra < special.cost:
+		_events.append({"type": "no_chakra", "attacker": i})
+		return false
+	f.chakra -= special.cost
+	f.special = special
+	f.charged = 0
+	f.hit_done = false
+	f.velocity = Vector3.ZERO
+	f.face(fighters[1 - i].position)
+	f.set_action(&"special")
+	_events.append({"type": "special", "attacker": i, "name": special.name, "ultimate": special.cinematic > 0})
+	return true
+
+
+func _special(i: int, input: InputFrame) -> void:
+	var f := fighters[i]
+	var o := fighters[1 - i]
+	var s := f.special
+	if f.action_frame <= s.startup:
+		if s.kind == "strike":
+			_track(f, o, s.reach)
+		else:
+			f.face(o.position)
+	if f.action_frame == s.startup and input.attack and f.charged < s.charge_frames:
+		f.charged += 1
+		f.action_frame -= 1
+	if f.action_frame == s.startup + 1:
+		if s.kind == "projectile":
+			var p := Projectile.new()
+			p.owner = i
+			p.special = s
+			p.direction = f.forward()
+			p.position = f.position + p.direction * 0.8
+			p.hits_left = s.hits
+			p.guard_crush = s.charge_frames > 0 and f.charged >= s.charge_frames
+			projectiles.append(p)
+		elif s.kind == "blink":
+			_place_behind(f, o, s.reach)
+			_events.append({"type": "blink", "attacker": i})
+	if f.action_frame >= s.startup + s.active + s.recovery:
+		_to_neutral(f)
+
+
+func _apply_special(i: int, s: SpecialData, dir: Vector3, guarded: bool, guard_crush: bool) -> void:
+	var f := fighters[i]
+	var t := fighters[1 - i]
+	if guarded:
+		if s.guard_percent > 0:
+			var chip := mini(s.damage * s.guard_percent / 100, t.hp)
+			t.hp -= chip
+			_apply_guard(i, 0, dir)
+			if t.hp <= 0:
+				_react(i, "knockback", 0, dir)
+		elif guard_crush:
+			_apply_guard(i, FighterState.MAX_GUARD, dir)
+		else:
+			_apply_guard(i, ULTIMATE_GUARD_DAMAGE if s.cinematic > 0 else s.damage, dir)
+		return
+	if s.cinematic > 0:
+		_start_cinematic(i, s)
+		return
+	var dealt := _deal(i, s.damage)
+	t.since_hit = 0
+	t.face(f.position)
+	t.chakra = maxi(t.chakra - s.chakra_burn, 0)
+	_react(i, s.effect, s.stun if s.stun > 0 else s.recovery + HIT_ADVANTAGE, dir)
+	_burn(i)
+	if s.kind == "projectile":
+		# 飞出去的招式只让挨打的一方停顿
+		t.hitstop = maxi(t.hitstop, HITSTOP_HEAVY if s.heavy else HITSTOP_LIGHT)
+	else:
+		_set_hitstop(HITSTOP_HEAVY if s.heavy else HITSTOP_LIGHT)
+	_events.append({"type": "hit", "attacker": i, "damage": dealt, "heavy": s.heavy})
+
+
+func _tick_projectiles() -> void:
+	if fighters[0].action == &"cinematic":
+		return
+	for p in projectiles:
+		var t := fighters[1 - p.owner]
+		var s := p.special
+		p.age += 1
+		p.cooldown = maxi(p.cooldown - 1, 0)
+		var to := t.position - p.position
+		var flat := Vector3(to.x, 0, to.z)
+		var inside := flat.length() <= s.radius + BODY_RADIUS and absf(to.y) <= 2.5 and t.invuln == 0 and t.hp > 0 and not t.action in UNTOUCHABLE
+		# 多段的火环套住对手后停在原地
+		if not (inside and s.hits > 1 and p.hits_left < s.hits):
+			var step := s.speed * TICK
+			p.position += p.direction * step
+			p.travelled += step
+		if inside and s.pull and p.hits_left < s.hits:
+			t.position -= flat * 0.15
+		if inside and p.cooldown == 0 and p.hits_left > 0:
+			p.hits_left -= 1
+			p.cooldown = PROJECTILE_HIT_EVERY
+			_apply_special(p.owner, s, p.direction, _is_guarding(t, p.position - p.direction * 3.0), p.guard_crush)
+		p.done = p.hits_left == 0 or p.travelled >= s.reach or p.age > PROJECTILE_MAX_AGE
+	projectiles = projectiles.filter(func(p: Projectile) -> bool: return not p.done)
+
+
+func _starts_cinematic(a: Dictionary) -> bool:
+	var s: SpecialData = a["special"]
+	return s != null and s.cinematic > 0 and not a["guarded"]
+
+
+## 双方奥义同帧命中：都弹开，都不掉血。
+func _clash() -> void:
+	for i in 2:
+		_launch(fighters[i], -fighters[i].forward() * 8.0 + Vector3(0, 4.0, 0))
+	_set_hitstop(HITSTOP_ULTIMATE)
+	_events.append({"type": "clash", "attacker": 0})
+
+
+func _start_cinematic(i: int, s: SpecialData) -> void:
+	var f := fighters[i]
+	var t := fighters[1 - i]
+	var percent := 100 if f.combo_hits == 0 else ULTIMATE_COMBO_PERCENT
+	projectiles.clear()
+	for each in fighters:
+		each.set_action(&"cinematic")
+		each.velocity = Vector3.ZERO
+		each.position.y = 0.0
+		each.delayed_damage = 0
+		each.hitstop = HITSTOP_ULTIMATE
+	t.face(f.position)
+	f.cinematic_timer = s.cinematic
+	f.cinematic_damage = s.damage * percent / 100
+	_events.append({"type": "cinematic", "attacker": i, "name": s.name, "frames": s.cinematic})
+
+
+## 由出招方推进；结束时结算伤害。
+func _cinematic(i: int) -> void:
+	var f := fighters[i]
+	if f.cinematic_timer == 0:
+		return
+	f.cinematic_timer -= 1
+	if f.cinematic_timer > 0:
+		return
+	var t := fighters[1 - i]
+	t.hp = maxi(t.hp - f.cinematic_damage, 0)
+	f.combo_hits += 1
+	f.combo_damage += f.cinematic_damage
+	_launch(t, f.forward() * 10.0 + Vector3(0, 4.0, 0))
+	_burn(i)
+	_to_neutral(f)
+	_set_hitstop(HITSTOP_HEAVY)
+	_events.append({"type": "cinematic_end", "attacker": i, "damage": f.cinematic_damage})
+	if f.special.ends_awaken:
+		_end_awaken(i)
+
+
+func _end_awaken(i: int) -> void:
+	fighters[i].awaken_timer = 0
+	fighters[i].chakra = 0
+	_events.append({"type": "awaken_end", "attacker": i})
+
+
 # ---- 替身 ----
 
 func _try_substitute(i: int) -> void:
@@ -445,17 +694,7 @@ func _try_substitute(i: int) -> void:
 	f.delayed_damage = 0
 	f.velocity = Vector3.ZERO
 	f.invuln = SUB_INVULN
-	f.position = Vector3(o.position.x, 0, o.position.z) - o.forward() * SUB_DISTANCE
-	_clamp(f)
-	# 对手背靠墙时身后没有空间，改到侧面靠场内的一边
-	var gap := f.position - o.position
-	if Vector2(gap.x, gap.z).length() < 1.0:
-		var side := Vector3(o.forward().z, 0, -o.forward().x)
-		if side.dot(o.position) > 0.0:
-			side = -side
-		f.position = Vector3(o.position.x, 0, o.position.z) + side * SUB_DISTANCE
-		_clamp(f)
-	f.face(o.position)
+	_place_behind(f, o, SUB_DISTANCE)
 	_to_neutral(f)
 	o.chain_locked = true
 	_buffers[i].clear()
@@ -463,6 +702,21 @@ func _try_substitute(i: int) -> void:
 
 
 # ---- 位置与资源 ----
+
+func _place_behind(f: FighterState, o: FighterState, distance: float) -> void:
+	var base := Vector3(o.position.x, 0, o.position.z)
+	f.position = base - o.forward() * distance
+	_clamp(f)
+	# 对手背靠墙时身后没有空间，改到侧面靠场内的一边
+	var gap := f.position - base
+	if gap.length() < 1.0:
+		var side := Vector3(o.forward().z, 0, -o.forward().x)
+		if side.dot(base) > 0.0:
+			side = -side
+		f.position = base + side * distance
+		_clamp(f)
+	f.face(o.position)
+
 
 func _fall(f: FighterState, gravity: float) -> void:
 	f.velocity.y -= gravity * TICK
@@ -494,6 +748,16 @@ func _clamp(f: FighterState) -> void:
 
 
 func _tick_resources(f: FighterState, input: InputFrame) -> void:
+	if f.action == &"cinematic" or f.hp <= 0:
+		return
+	if f.awaken_timer > 0 and f.action != &"awaken":
+		f.awaken_timer -= 1
+		if f.awaken_timer == 0:
+			_end_awaken(fighters.find(f))
+	if f.burn_timer > 0:
+		f.burn_timer -= 1
+		if f.burn_timer % BURN_EVERY == 0:
+			f.hp = maxi(f.hp - BURN_DAMAGE, mini(f.hp, 1))
 	f.since_sub += 1
 	if f.subs < FighterState.MAX_SUBS and f.since_sub > SUB_REGEN_DELAY and (f.since_sub - SUB_REGEN_DELAY) % SUB_REGEN_EVERY == 0:
 		f.subs += 1

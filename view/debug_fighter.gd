@@ -10,6 +10,7 @@ var _skin: StandardMaterial3D
 var _arm_mat: StandardMaterial3D
 var _range: MeshInstance3D
 var _flash := 0
+var _wings := Node3D.new()
 
 
 func _init(body_color: Color, weapon_length: float) -> void:
@@ -37,6 +38,15 @@ func _init(body_color: Color, weapon_length: float) -> void:
 		var blade := BoxMesh.new()
 		blade.size = Vector3(0.3, 0.06, weapon_length)
 		_weapon = _add(_arm, blade, _mat(Color(0.16, 0.17, 0.2)), Vector3(0, 0, 0.6 + weapon_length / 2))
+	for side: float in [-1.0, 1.0]:
+		var wing := PrismMesh.new()
+		wing.size = Vector3(0.7, 1.5, 0.05)
+		var wing_mat := _mat(Color(1.0, 0.5, 0.15))
+		wing_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var w := _add(_wings, wing, wing_mat, Vector3(side * 0.65, 1.45, -0.35))
+		w.rotation_degrees = Vector3(0, side * 25, -side * 50)
+	_body.add_child(_wings)
+	_wings.visible = false
 	var ring := CylinderMesh.new()
 	ring.top_radius = 1.0
 	ring.bottom_radius = 1.0
@@ -61,21 +71,33 @@ func sync(s: FighterState, debug: bool) -> void:
 	elif s.action in [&"hit", &"launched", &"guard_stun"]:
 		_body.position.x = 0.06 if s.hitstop % 2 == 0 else -0.06
 	_flash = maxi(_flash - 1, 0)
+	if _weapon != null:
+		_weapon.visible = not s.light()
+	_wings.visible = s.awakened()
+	_wings.scale.y = 1.0 + 0.12 * sin(s.awaken_timer * 0.3)
 	var emit := Color.BLACK
 	if _flash > 0:
 		emit = Color.WHITE
 	elif s.phase() == "active":
 		emit = Color(0.9, 0.35, 0.1)
+	elif s.action == &"awaken" or (s.action == &"special" and s.charged > 0 and s.charged % 6 < 3):
+		emit = Color(1.0, 0.45, 0.1)
+	elif s.burn_timer > 0 and s.burn_timer % 10 < 4:
+		emit = Color(0.8, 0.2, 0.0)
 	elif s.action == &"charge":
 		emit = Color(0.1, 0.5, 0.9) * (0.6 + 0.4 * sin(s.action_frame * 0.4))
 	elif s.action == &"guard_broken":
 		emit = Color(0.6, 0.5, 0.0)
 	_skin.emission = emit
 	_arm_mat.emission = emit
-	visible = s.invuln == 0 or s.action == &"step" or s.invuln % 4 < 2
+	visible = s.invuln == 0 or s.action in [&"step", &"awaken"] or s.invuln % 4 < 2
 	_range.visible = debug and s.phase() == "active"
 	if _range.visible:
-		var r := MatchSim.THROW_RANGE if s.action == &"throw" else s.current_hit().reach + MatchSim.BODY_RADIUS
+		var r := MatchSim.THROW_RANGE
+		if s.action == &"attack":
+			r = s.hit_reach() + MatchSim.BODY_RADIUS
+		elif s.action == &"special":
+			r = s.special.radius if s.special.kind == "nova" else s.special.reach + MatchSim.BODY_RADIUS
 		_range.scale = Vector3(r, 1, r)
 
 
@@ -90,7 +112,7 @@ func _pose(s: FighterState) -> Dictionary:
 	var reach := 0.0
 	var side := 1.0 if s.hit_index % 2 == 0 else -1.0
 	match s.action:
-		&"attack", &"throw":
+		&"attack", &"throw", &"special":
 			match s.phase():
 				"startup":
 					arm = Vector3(-0.9, -1.5 * side, 0.0)
@@ -110,6 +132,17 @@ func _pose(s: FighterState) -> Dictionary:
 		&"guard", &"guard_stun":
 			arm = Vector3(-0.7, 0.9, 0)
 			body = Vector3(-0.1, 0, 0)
+		&"awaken":
+			arm = Vector3(-1.4, 0, 0)
+			offset.y = 0.4
+		&"stance":
+			body = Vector3(0.6, 0, 0)
+		&"cinematic":
+			if s.cinematic_timer > 0:
+				arm = Vector3(-0.1, 0.4, 0)
+				reach = 0.3
+			else:
+				body = Vector3(-0.25, 0, 0)
 		&"charge":
 			arm = Vector3(0.6, -0.8, 0)
 			offset.y = -0.12

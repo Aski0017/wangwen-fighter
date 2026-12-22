@@ -1,0 +1,29 @@
+{
+  "id": "tangsan",
+  "branches": [
+    {"command": "attack_back", "at": 2, "move": "combo_2"},
+    {"command": "attack_up", "at": 3, "move": "combo_3"}
+  ],
+  "moves": {
+    "combo_1": [
+      {"startup": 8, "active": 3, "recovery": 12, "damage": 22, "reach": 1.8, "heavy": false, "effect": "", "seeds": 0},
+      {"startup": 8, "active": 3, "recovery": 12, "damage": 22, "reach": 1.8, "heavy": false, "effect": "", "seeds": 0},
+      {"startup": 10, "active": 3, "recovery": 14, "damage": 26, "reach": 1.8, "heavy": false, "effect": "", "seeds": 0},
+      {"startup": 12, "active": 4, "recovery": 16, "damage": 30, "reach": 1.8, "heavy": false, "effect": "", "seeds": 0},
+      {"startup": 15, "active": 4, "recovery": 24, "damage": 45, "reach": 1.8, "heavy": true, "effect": "knockback", "seeds": 0}
+    ],
+    "combo_2": [
+      {"startup": 8, "active": 3, "recovery": 12, "damage": 22, "reach": 1.8, "heavy": false, "effect": "", "seeds": 0},
+      {"startup": 8, "active": 3, "recovery": 12, "damage": 22, "reach": 1.8, "heavy": false, "effect": "", "seeds": 0},
+      {"startup": 14, "active": 6, "recovery": 18, "damage": 20, "reach": 6.0, "heavy": false, "effect": "", "seeds": 1},
+      {"startup": 12, "active": 6, "recovery": 22, "damage": 40, "reach": 6.0, "heavy": false, "effect": "pull", "seeds": 1}
+    ],
+    "combo_3": [
+      {"startup": 8, "active": 3, "recovery": 12, "damage": 22, "reach": 1.8, "heavy": false, "effect": "", "seeds": 0},
+      {"startup": 8, "active": 3, "recovery": 12, "damage": 22, "reach": 1.8, "heavy": false, "effect": "", "seeds": 0},
+      {"startup": 10, "active": 3, "recovery": 14, "damage": 26, "reach": 1.8, "heavy": false, "effect": "", "seeds": 0},
+      {"startup": 11, "active": 4, "recovery": 16, "damage": 40, "reach": 1.8, "heavy": false, "effect": "launch", "seeds": 0},
+      {"startup": 14, "active": 6, "recovery": 24, "damage": 50, "reach": 1.8, "heavy": true, "effect": "slam", "seeds": 0}
+    ]
+  }
+}

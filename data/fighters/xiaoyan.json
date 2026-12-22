@@ -1,5 +1,21 @@
 {
   "id": "xiaoyan",
+  "trait": "unarmed",
+  "unarmed": {
+    "switch_frames": 18,
+    "speed_multiplier": 1.25,
+    "startup_percent": 80,
+    "reach_multiplier": 0.65,
+    "min_reach": 1.6
+  },
+  "awaken": {
+    "combo_damage_percent": 130,
+    "startup_percent": 80,
+    "fixed_reach": 2.6,
+    "speed_multiplier": 1.25,
+    "burn": {"duration": 180, "interval": 30, "damage": 5},
+    "clear_chakra": true
+  },
   "branches": [
     {"command": "attack_forward", "at": 3, "move": "combo_2"},
     {"command": "attack_up", "at": 2, "move": "combo_3"}

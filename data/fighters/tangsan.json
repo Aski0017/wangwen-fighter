@@ -1,5 +1,14 @@
 {
   "id": "tangsan",
+  "trait": "detonate",
+  "awaken": {
+    "combo_damage_percent": 100,
+    "startup_percent": 100,
+    "reach_multiplier": 1.6,
+    "speed_multiplier": 1.0,
+    "burn": null,
+    "clear_chakra": false
+  },
   "branches": [
     {"command": "attack_back", "at": 2, "move": "combo_2"},
     {"command": "attack_up", "at": 3, "move": "combo_3"}

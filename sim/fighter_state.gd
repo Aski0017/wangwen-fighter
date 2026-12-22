@@ -101,17 +101,30 @@ func can_awaken() -> bool:
 
 
 func light() -> bool:
-	return unarmed or awakened()
+	return unarmed or (awakened() and data.trait_kind == "unarmed")
+
+
+func walk_multiplier() -> float:
+	if awakened():
+		return data.awaken.speed_multiplier
+	return data.unarmed.speed_multiplier if unarmed else 1.0
 
 
 func hit_startup() -> int:
-	return current_hit().startup * 8 / 10 if light() else current_hit().startup
+	var startup := current_hit().startup
+	if awakened():
+		return startup * data.awaken.startup_percent / 100
+	return startup * data.unarmed.startup_percent / 100 if unarmed else startup
 
 
 func hit_reach() -> float:
 	if awakened():
-		return 2.6
-	return maxf(current_hit().reach * 0.65, 1.6) if unarmed else current_hit().reach
+		if data.awaken.fixed_reach > 0.0:
+			return data.awaken.fixed_reach
+		return current_hit().reach * data.awaken.reach_multiplier
+	if unarmed:
+		return maxf(current_hit().reach * data.unarmed.reach_multiplier, data.unarmed.min_reach)
+	return current_hit().reach
 
 
 ## 当前动作的阶段："startup"、"active"、"recovery"，非攻击时为空。

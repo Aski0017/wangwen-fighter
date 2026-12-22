@@ -49,14 +49,8 @@ const SUB_DISTANCE := 1.5
 const SUB_INVULN := 20
 const SUB_REGEN_DELAY := 840
 const SUB_REGEN_EVERY := 60
-const STANCE_FRAMES := 18
-const LIGHT_SPEED := 1.25
 const AWAKEN_FRAMES := 40
 const AWAKEN_DURATION := 1200
-const AWAKEN_DAMAGE_PERCENT := 130
-const BURN_DURATION := 180
-const BURN_EVERY := 30
-const BURN_DAMAGE := 5
 const ULTIMATE_COMBO_PERCENT := 65
 const ULTIMATE_GUARD_DAMAGE := 50
 const PROJECTILE_HIT_EVERY := 6
@@ -134,7 +128,7 @@ func tick(inputs: Array[InputFrame]) -> Array[Dictionary]:
 	_separate()
 	for i in 2:
 		_clamp(fighters[i])
-		_tick_resources(fighters[i], frames[i])
+		_tick_resources(i, frames[i])
 	for i in 2:
 		if not _in_combo(fighters[1 - i]):
 			fighters[i].combo_hits = 0
@@ -168,7 +162,7 @@ func _step(i: int, input: InputFrame) -> void:
 		&"special":
 			_special(i, input)
 		&"stance":
-			if f.action_frame >= STANCE_FRAMES:
+			if f.action_frame >= f.data.unarmed.switch_frames:
 				f.unarmed = not f.unarmed
 				_events.append({"type": "stance", "attacker": i})
 				_to_neutral(f)
@@ -221,7 +215,7 @@ func _neutral(i: int, input: InputFrame) -> void:
 			f.chakra = mini(f.chakra + 2, FighterState.MAX_CHAKRA)
 	elif input.move.length() > 0.2:
 		_keep_action(f, &"move")
-		f.position += _world_dir(i, input.move) * WALK_SPEED * (LIGHT_SPEED if f.light() else 1.0) * TICK
+		f.position += _world_dir(i, input.move) * WALK_SPEED * f.walk_multiplier() * TICK
 	else:
 		_keep_action(f, &"idle")
 
@@ -255,7 +249,7 @@ func _start_command(i: int, input: InputFrame) -> bool:
 		&"skill_1", &"skill_2", &"ultimate", &"item":
 			return _start_special(i, command)
 		&"trait":
-			if f.data.id != "xiaoyan" or f.awakened():
+			if f.data.trait_kind != "unarmed" or f.awakened():
 				return false
 			f.set_action(&"stance")
 		&"awaken":
@@ -448,7 +442,7 @@ func _apply_hit(i: int, hit: HitData) -> void:
 	var f := fighters[i]
 	var t := fighters[1 - i]
 	var dir := f.forward()
-	var dealt := _deal(i, hit.damage * AWAKEN_DAMAGE_PERCENT / 100 if f.awakened() else hit.damage)
+	var dealt := _deal(i, hit.damage * f.data.awaken.combo_damage_percent / 100 if f.awakened() else hit.damage)
 	_gain_chakra(f)
 	t.seeds = mini(t.seeds + hit.seeds, 3)
 	t.since_hit = 0
@@ -492,8 +486,9 @@ func _react(i: int, wanted: String, stun: int, dir: Vector3) -> void:
 
 
 func _burn(i: int) -> void:
-	if fighters[i].awakened():
-		fighters[1 - i].burn_timer = BURN_DURATION
+	var f := fighters[i]
+	if f.awakened() and f.data.awaken.burn != null:
+		fighters[1 - i].burn_timer = f.data.awaken.burn.duration
 
 
 func _apply_throw(i: int) -> void:
@@ -734,7 +729,8 @@ func _cinematic(i: int) -> void:
 func _end_awaken(i: int) -> void:
 	fighters[i].awaken_timer = 0
 	fighters[i].awaken_spent = false
-	fighters[i].chakra = 0
+	if fighters[i].data.awaken.clear_chakra:
+		fighters[i].chakra = 0
 	_events.append({"type": "awaken_end", "attacker": i})
 
 
@@ -806,20 +802,23 @@ func _clamp(f: FighterState) -> void:
 			f.velocity[axis] = 0.0
 
 
-func _tick_resources(f: FighterState, input: InputFrame) -> void:
+func _tick_resources(i: int, input: InputFrame) -> void:
+	var f := fighters[i]
 	if f.action == &"cinematic" or f.hp <= 0:
 		return
 	if f.awaken_timer > 0 and f.action != &"awaken":
 		f.awaken_timer -= 1
 		if f.awaken_timer == 0:
-			_end_awaken(fighters.find(f))
+			_end_awaken(i)
 	# 觉醒奥义只要放出来，无论打没打中，收招后觉醒结束
 	if f.awaken_spent and f.action != &"special":
-		_end_awaken(fighters.find(f))
+		_end_awaken(i)
 	if f.burn_timer > 0 and _result == -1:
+		# 灼烧来自对手，施加者觉醒结束后仍继续结算。
+		var burn := fighters[1 - i].data.awaken.burn
 		f.burn_timer -= 1
-		if f.burn_timer % BURN_EVERY == 0:
-			f.hp = maxi(f.hp - BURN_DAMAGE, mini(f.hp, 1))
+		if burn != null and (burn.duration - f.burn_timer) % burn.interval == 0:
+			f.hp = maxi(f.hp - burn.damage, mini(f.hp, 1))
 	f.since_sub += 1
 	if f.subs < FighterState.MAX_SUBS and f.since_sub > SUB_REGEN_DELAY and (f.since_sub - SUB_REGEN_DELAY) % SUB_REGEN_EVERY == 0:
 		f.subs += 1

@@ -81,6 +81,33 @@ func test_hittable_again_after_cap() -> void:
 	eq(m.fighters[1].hp, 960, "起身后新的一套从头算")
 
 
+func test_cap_by_delayed_hit_ends_combo() -> void:
+	var m := _match()
+	m.fighters[0].position = Vector3(0, 0, 13.1)
+	m.fighters[1].position = Vector3(0, 0, 14.6)
+	m.fighters[0].hp = 399
+	_play(m, 50, {1: _key(["awaken"])})
+	var mine := {51: _key(["attack"], Vector2(0, 1)), 66: _key(["attack"], Vector2(0, 1))}
+	for t: int in [1, 18, 34, 103, 120]:
+		mine[t] = _key(["attack"])
+	var hits := _hits(_play(m, 160, mine))
+	eq(hits.size(), 7)
+	eq(m.fighters[0].combo_damage, 250)
+	eq(m.fighters[1].combo_over, true, "连招已结束")
+	eq(hits[-1]["t"], 127, "暗劲打满后不再命中")
+
+
+func test_cap_by_throw_ends_combo() -> void:
+	var m := _match()
+	m.fighters[0].combo_damage = 240
+	m.fighters[0].combo_hits = 5
+	m.fighters[1].set_action(&"guard_broken")
+	m.fighters[1].stun = 60
+	var events := _play(m, 14, {1: _key(["guard", "attack"])})
+	eq(_of(events, "throw").size(), 1)
+	eq(m.fighters[1].combo_over, true)
+
+
 # ---- issue 6 ----
 
 func test_followup_after_ultimate_never_heals() -> void:
@@ -133,6 +160,25 @@ func test_guard_refills_when_break_is_punished() -> void:
 	eq(m.fighters[1].guard, 100)
 
 
+func test_guard_refills_after_long_punish_without_guarding() -> void:
+	var m := _match()
+	m.fighters[0].position = Vector3(0, 0, 13.1)
+	m.fighters[1].position = Vector3(0, 0, 14.6)
+	m.fighters[1].guard = 20
+	var foe := {}
+	for t in range(1, 13):
+		foe[t] = _key(["guard"])
+	var mine := {}
+	for t: int in [1, 20, 38, 58, 80]:
+		mine[t] = _key(["attack"])
+	_play(m, 190, mine, foe)
+	eq(m.fighters[1].action, &"getup")
+	eq(m.fighters[1].guard, 0, "恢复行动前不会先涨一截")
+	_play(m, 8, {})
+	eq(m.fighters[1].action, &"idle")
+	eq(m.fighters[1].guard, 100)
+
+
 # ---- issue 9 ----
 
 func test_result_is_final() -> void:
@@ -151,6 +197,30 @@ func test_melee_after_ko_does_not_trade() -> void:
 	_play(m, 60, {1: _key(["attack"])}, {3: _key(["attack"])})
 	eq(m.winner(), 0)
 	eq(m.fighters[0].hp, 10)
+
+
+func test_burn_stops_after_ko() -> void:
+	var m := _match(X, T, 8.0)
+	m.fighters[0].burn_timer = 100
+	m.fighters[1].hp = 0
+	_play(m, 1, {})
+	eq(m.winner(), 0)
+	var hp := m.fighters[0].hp
+	_play(m, 200, {})
+	eq(m.fighters[0].hp, hp)
+
+
+func test_no_new_projectile_after_ko() -> void:
+	var m := _match(X, T, 8.0)
+	_play(m, 5, {1: _key(["item"])})
+	eq(m.fighters[0].action, &"special")
+	m.fighters[1].hp = 0
+	for t in 60:
+		m.tick([_in(), _in()])
+		if not m.projectiles.is_empty():
+			ok(false, "判胜后第 %d 帧出现飞行物" % (t + 1))
+			return
+	eq(m.projectiles.size(), 0)
 
 
 # ---- issue 10 ----
@@ -182,6 +252,21 @@ func test_blink_cancel_keeps_combo() -> void:
 	events = _play(m, 45, mine, guard)
 	eq(_of(events, "guard").size(), 0, "对手按住防御也挡不住")
 	eq(m.fighters[0].combo_hits, 2)
+
+
+## 收招后第 18 帧命中仍接得上，再晚一帧就断；与玩家编号无关。
+func test_blink_cancel_window_ignores_player_number() -> void:
+	for caster in 2:
+		for press: int in [39, 40]:
+			var m := _match(X, T) if caster == 0 else _match(T, X)
+			var mine := {1: _key(["attack"]), 13: _key(["chakra"]), 15: _key(["attack"], Vector2(1, 0)), press: _key(["attack"])}
+			var guard := {}
+			for t in range(13, 56):
+				guard[t] = _key(["guard"])
+			var events := _play(m, 55, mine if caster == 0 else guard, guard if caster == 0 else mine)
+			var label := "玩家 %d 第 %d 帧按攻击" % [caster, press]
+			eq(_hits(events).size(), 2 if press == 39 else 1, label)
+			eq(_of(events, "guard").size(), 0 if press == 39 else 1, label)
 
 
 # ---- issue 12 ----
@@ -233,7 +318,10 @@ func test_awaken_ultimate_once_even_if_missed() -> void:
 
 func test_awaken_ultimate_interrupted_in_startup_keeps_awaken() -> void:
 	var m := _awakened(1.5)
-	_play(m, 30, _ultimate(8), {1: _key(["attack"])})
+	var events := _play(m, 30, _ultimate(8), {14: _key(["attack"])})
+	eq(_of(events, "special").size(), 1, "奥义已起手")
+	eq(m.fighters[0].chakra, 50, "灵力已花掉")
+	eq(_hits(events).size(), 1, "前摇中被打断")
 	eq(m.fighters[0].awakened(), true, "没放出来不算用掉")
 
 

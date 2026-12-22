@@ -41,6 +41,8 @@ var stun := 0
 var invuln := 0
 ## 这套连招已打满伤害上限，起身前不再挨打
 var combo_over := false
+## 破防后还没恢复行动
+var guard_crushed := false
 var since_hit := 9999
 var since_sub := 9999
 var since_guard := 9999

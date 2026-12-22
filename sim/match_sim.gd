@@ -73,6 +73,8 @@ var _buffers: Array[InputBuffer] = []
 var _events: Array[Dictionary] = []
 ## 分出胜负后不再变化
 var _result := -1
+## 本帧连招取消给双方的最低硬直
+var _stun_floor: Array[int] = [0, 0]
 
 
 func _init(a: FighterData, b: FighterData) -> void:
@@ -120,6 +122,11 @@ func tick(inputs: Array[InputFrame]) -> Array[Dictionary]:
 			fighters[i].hitstop -= 1
 		else:
 			_step(i, frames[i])
+	# 双方都推进完再延长硬直，结果才与玩家编号无关
+	for i in 2:
+		if fighters[i].action == &"hit":
+			fighters[i].stun = maxi(fighters[i].stun, _stun_floor[i])
+		_stun_floor[i] = 0
 	if not over:
 		_resolve_hits()
 		_tick_projectiles()
@@ -134,8 +141,8 @@ func tick(inputs: Array[InputFrame]) -> Array[Dictionary]:
 			fighters[i].combo_damage = 0
 	if not over:
 		_result = _judge()
-		if _result != -1:
-			projectiles.clear()
+	if _result != -1:
+		projectiles.clear()
 	return _events
 
 
@@ -309,13 +316,12 @@ func _attack(i: int) -> void:
 	if f.hit_done and not f.chain_locked and cancel in [&"skill_1", &"skill_2", &"ultimate"]:
 		_buffers[i].consume()
 		if _start_special(i, cancel):
-			var t := fighters[1 - i]
-			if t.action == &"hit":
+			if fighters[1 - i].action == &"hit":
 				# 绕背不打人，要撑到收招后的下一击
 				var busy := f.special.startup
 				if f.special.kind == "blink":
 					busy += f.special.active + f.special.recovery
-				t.stun = maxi(t.stun, busy + CANCEL_STUN)
+				_stun_floor[1 - i] = busy + CANCEL_STUN
 			return
 	var done := f.hit_index + 1
 	if f.action_frame > startup + hit.active and not f.chain_locked:
@@ -429,6 +435,7 @@ func _apply_guard(i: int, guard_damage: int, dir: Vector3, ranged := false) -> v
 	t.velocity = dir * 3.0
 	if t.guard == 0:
 		t.stun = GUARD_BREAK_STUN
+		t.guard_crushed = true
 		t.set_action(&"guard_broken")
 		_events.append({"type": "guard_break", "attacker": i})
 	else:
@@ -463,9 +470,8 @@ func _react(i: int, wanted: String, stun: int, dir: Vector3) -> void:
 	var was_air := t.airborne()
 	t.stun = stun
 	var effect := wanted
-	if t.hp <= 0 or f.combo_damage >= COMBO_CAP:
+	if t.hp <= 0 or t.combo_over:
 		effect = "knockback"
-		t.combo_over = true
 	match effect:
 		"launch":
 			_launch(t, dir * 1.0 + Vector3(0, 7.0, 0))
@@ -508,6 +514,8 @@ func _deal(i: int, base: int) -> int:
 	var percent := clampi(100 - 10 * (f.combo_hits - 3), 40, 100)
 	var dealt := clampi(base * percent / 100, 0, COMBO_CAP - f.combo_damage)
 	f.combo_damage += dealt
+	if f.combo_damage >= COMBO_CAP:
+		t.combo_over = true
 	t.hp = maxi(t.hp - dealt, 0)
 	return dealt
 
@@ -808,7 +816,7 @@ func _tick_resources(f: FighterState, input: InputFrame) -> void:
 	# 觉醒奥义只要放出来，无论打没打中，收招后觉醒结束
 	if f.awaken_spent and f.action != &"special":
 		_end_awaken(fighters.find(f))
-	if f.burn_timer > 0:
+	if f.burn_timer > 0 and _result == -1:
 		f.burn_timer -= 1
 		if f.burn_timer % BURN_EVERY == 0:
 			f.hp = maxi(f.hp - BURN_DAMAGE, mini(f.hp, 1))
@@ -819,15 +827,16 @@ func _tick_resources(f: FighterState, input: InputFrame) -> void:
 		f.since_guard = 0
 	else:
 		f.since_guard += 1
-		if f.since_guard > GUARD_REGEN_DELAY and f.since_guard % 3 == 0:
+		if not f.guard_crushed and f.since_guard > GUARD_REGEN_DELAY and f.since_guard % 3 == 0:
 			f.guard = mini(f.guard + 1, FighterState.MAX_GUARD)
 
 
 func _to_neutral(f: FighterState) -> void:
 	f.stun = 0
 	f.combo_over = false
-	# 防御槽只会因破防归零，恢复行动时回满，期间被追打也一样
-	if f.guard == 0:
+	# 破防后恢复行动时回满，期间被追打也一样
+	if f.guard_crushed:
+		f.guard_crushed = false
 		f.guard = FighterState.MAX_GUARD
 	if f.airborne():
 		f.air_jumps = 0

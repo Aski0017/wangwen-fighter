@@ -236,6 +236,31 @@ func test_ultimate_beats_normal_on_same_frame() -> void:
 		eq(m.fighters[1 - caster].hp, 760, "奥义方 %d" % caster)
 
 
+# ---- issue 21 ----
+
+func test_ultimate_end_ignores_player_number() -> void:
+	var stops: Array = []
+	var ups: Array = []
+	for caster in 2:
+		var m := _match(X, X)
+		var ult := _ultimate(1)
+		var up := 0
+		for t in range(1, 400):
+			var mine := _in((ult.get(t, _key([])) as Array)[0])
+			var frames: Array[InputFrame] = [mine, _in()]
+			if caster == 1:
+				frames.reverse()
+			var events := m.tick(frames)
+			if not _of(events, "cinematic_end").is_empty():
+				stops.append([m.fighters[caster].hitstop, m.fighters[1 - caster].hitstop])
+			if up == 0 and not stops.is_empty() and stops.size() == caster + 1 and m.fighters[1 - caster].action == &"idle":
+				up = t
+		ups.append(up)
+	eq(stops, [[8, 8], [8, 8]], "演出结束双方同时停 8 帧")
+	ok(ups[0] > 0, "能起身")
+	eq(ups[0], ups[1], "起身时间相同")
+
+
 # ---- issue 11 ----
 
 func test_blink_cancel_keeps_combo() -> void:

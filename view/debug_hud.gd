@@ -2,7 +2,6 @@ class_name DebugHud
 extends CanvasLayer
 ## 灰盒界面：血条、灵力、防御槽、替身格、连击数和操作提示。
 
-const NAMES: Array[String] = ["萧炎", "唐三"]
 const HELP := "WASD 移动  J 攻击  K 跳（带方向为闪步）  空格 防御  L 替身  I 灵力（长按蓄力）  I→K 冲刺  空格+J 投技  O 觉醒\n萧炎：I→J 焰分噬浪尺（按住 J 蓄力）  I→方向+J 三千雷动  I→I→J 奥义  空格+U 卸尺  U 异火弹（按住蓄力）  ｜  JJJ→W+J 八极崩  JJ→K+J 腾空\nF1 判定范围  F2 重开  F3 换陪练  F4 练觉醒（血降到 39%，灵力回满）  Esc 暂停"
 
 var debug := false
@@ -32,6 +31,7 @@ func _init() -> void:
 func reset(dummy_name: String) -> void:
 	_lag = [1000.0, 1000.0]
 	_combo_fade = [0, 0]
+	_title_fade = 0
 	set_dummy(dummy_name)
 
 
@@ -56,7 +56,7 @@ func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
 			_title = e["name"]
 			_title_fade = 55
 		elif e["type"] == "awaken":
-			_title = "觉醒·毁灭火体"
+			_title = "觉醒·海神三叉戟" if DebugTrident.applies_to(sim.fighters[e["attacker"]]) else "觉醒·毁灭火体"
 			_title_fade = 90
 		elif e["type"] == "cinematic":
 			_title = e["name"]
@@ -78,6 +78,10 @@ func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
 	_canvas.queue_redraw()
 
 
+func _fighter_name(i: int) -> String:
+	return "唐三" if DebugTrident.applies_to(_sim.fighters[i]) else "萧炎"
+
+
 func _draw_hud() -> void:
 	if _sim == null:
 		return
@@ -92,7 +96,7 @@ func _draw_hud() -> void:
 		_text(Vector2(0, size.y * 0.3), "破防", 44, Color(1, 0.95, 0.4), size.x)
 	var win := _sim.winner()
 	if win != -1:
-		_text(Vector2(0, size.y * 0.4), "平局" if win == 2 else NAMES[win] + " 胜", 64, Color.WHITE, size.x)
+		_text(Vector2(0, size.y * 0.4), "平局" if win == 2 else _fighter_name(win) + " 胜", 64, Color.WHITE, size.x)
 		_text(Vector2(0, size.y * 0.4 + 44), "按 F2 重开", 22, Color.WHITE, size.x)
 	if _pause != "":
 		_canvas.draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.5))
@@ -116,8 +120,12 @@ func _draw_fighter(i: int, size: Vector2) -> void:
 	for n in FighterState.MAX_SUBS:
 		var cx := x + w * 0.66 + n * 30 if i == 0 else x + w * 0.34 - n * 30
 		_canvas.draw_circle(Vector2(cx, 84), 9, Color(0.35, 0.9, 0.45) if n < f.subs else Color(0.15, 0.15, 0.15, 0.7))
-	_text(Vector2(x, 32), "%s  %d" % [NAMES[i], f.hp], 20, Color.WHITE, w, HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT)
 	var align := HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT
+	var sea := DebugTrident.applies_to(f)
+	var label := "%s  %d" % [_fighter_name(i), f.hp]
+	if sea and f.awakened():
+		label += "    海神三叉戟  %.1f秒" % (f.awaken_timer * MatchSim.TICK)
+	_text(Vector2(x, 32), label, 20, DebugTrident.SEA if sea and f.awakened() else Color.WHITE, w, align)
 	var status := PackedStringArray()
 	if f.seeds > 0:
 		status.append("种子 ×%d  %.1f秒" % [f.seeds, f.seed_timer * MatchSim.TICK])
@@ -130,7 +138,8 @@ func _draw_fighter(i: int, size: Vector2) -> void:
 	if not status.is_empty():
 		_text(Vector2(x, 185), "   ".join(status), 17, Color(0.6, 1.0, 0.95), w, align)
 	if f.awakened():
-		_bar(Rect2(x, 94, w * 0.6, 5) if i == 0 else Rect2(x + w * 0.4, 94, w * 0.6, 5), float(f.awaken_timer) / MatchSim.AWAKEN_DURATION, Color(1.0, 0.5, 0.1), i, true)
+		var tint := DebugTrident.SEA if sea else Color(1.0, 0.5, 0.1)
+		_bar(Rect2(x, 94, w * 0.6, 5) if i == 0 else Rect2(x + w * 0.4, 94, w * 0.6, 5), float(f.awaken_timer) / MatchSim.AWAKEN_DURATION, tint, i, true)
 	elif f.can_awaken() and _sim.frame % 40 < 28:
 		_text(Vector2(x, 218 if not status.is_empty() else 200), "可觉醒（按 O）" if i == 0 else "可觉醒", 24, Color(1.0, 0.6, 0.2), w, align)
 	if _combo_fade[i] > 0 and _combo[i] > 1:

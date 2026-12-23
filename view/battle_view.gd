@@ -7,15 +7,11 @@ const Stage := preload("battle_stage.gd")
 const Fx := preload("battle_fx.gd")
 const TURN_STEP := deg_to_rad(7.5)
 const PITCH_STEP := deg_to_rad(3.0)
-const WALL := MatchSim.ARENA_HALF - 0.15
-# 为火莲原有的环绕和拉远预留完整机位。
-const ORBIT_ROOM := 5.38 + 3.9 + 0.65
 
 var camera: Camera3D = Camera3D.new()
 var debug: bool = false
 
 var _stage := Stage.new()
-var _actors := Node3D.new()
 var _fighters: Array[Fighter] = []
 var _shots: Dictionary[Projectile, Node3D] = {}
 var _bursts: Array[Impact] = []
@@ -35,7 +31,6 @@ class Impact:
 
 func _init() -> void:
 	add_child(_stage)
-	add_child(_actors)
 	camera.fov = 39.0
 	camera.far = 300.0
 	add_child(camera)
@@ -60,7 +55,7 @@ func reset(sim: MatchSim) -> void:
 	_clear_cinematic()
 	for state in sim.fighters:
 		var fighter := Fighter.new(state.data.id == "xiaoyan")
-		_actors.add_child(fighter)
+		add_child(fighter)
 		_fighters.append(fighter)
 	_distance = 0.0
 	_shake = 0.0
@@ -89,7 +84,7 @@ func _sync_shots(sim: MatchSim) -> void:
 			var item: SpecialData = sim.fighters[p.owner].data.specials.get("item")
 			var is_item := item != null and (item == p.special or item.charged == p.special)
 			var shot := Fx.projectile(p, _fighters[p.owner].accent, is_item)
-			_actors.add_child(shot)
+			add_child(shot)
 			_shots[p] = shot
 		var node := _shots[p]
 		node.position = p.position + Vector3.UP * 0.94
@@ -103,12 +98,7 @@ func _cinematic(sim: MatchSim) -> float:
 			continue
 		var foe := sim.fighters[1 - i].position
 		if _lotus == null:
-			# 切镜时一次性平移演出，避免靠墙时把环绕镜头挤成俯拍。
-			var center := (f.position + foe) * 0.5
-			var limit := WALL - ORBIT_ROOM
-			_actors.position = Vector3(clampf(center.x, -limit, limit) - center.x,
-				0, clampf(center.z, -limit, limit) - center.z)
-			_lotus = Fx.lotus(_actors, f.special.ends_awaken)
+			_lotus = Fx.lotus(self, f.special.ends_awaken)
 		var t := 1.0 - float(f.cinematic_timer) / f.special.cinematic
 		var bloom := smoothstep(0.66, 1.0, t)
 		_stage.set_eclipse(smoothstep(0, 0.22, t) * (1.0 - bloom * 0.42))
@@ -126,14 +116,13 @@ func _clear_cinematic() -> void:
 	if _lotus != null:
 		_lotus.queue_free()
 		_lotus = null
-		_actors.position = Vector3.ZERO
 		_stage.set_eclipse(0.0)
 
 
 ## W 取相机水平前向，常规跟拍只改变俯角来错开两人。
 func _frame_pair(sim: MatchSim, cinematic: float) -> void:
-	var a := sim.fighters[0].position + _actors.position
-	var b := sim.fighters[1].position + _actors.position
+	var a := sim.fighters[0].position
+	var b := sim.fighters[1].position
 	var delta := b - a
 	var gap := Vector2(delta.x, delta.z).length()
 	var target := atan2(-delta.x, -delta.z)
@@ -152,78 +141,45 @@ func _frame_pair(sim: MatchSim, cinematic: float) -> void:
 		focus.y += 0.16
 		minimum = 5.38 + 3.9 * smoothstep(0.65, 1.0, cinematic) + 0.65 * sin(PI * cinematic)
 	else:
-		var desired := maxf(atan2(2.72, maxf(gap - 0.12, 0.6)), deg_to_rad(27.0 + gap * 0.22))
-		yaw = _follow_yaw(target, gap)
+		# 贴身时抬高以错开两人。远距时将焦点拉向玩家一，放缓升高速度。
+		var near_gap := minf(gap, 8.0)
+		var extra := gap - near_gap
+		var base := lerpf(27.0 + near_gap * 0.22, 18.0, extra / (extra + 8.0))
+		var desired := maxf(atan2(2.72, maxf(gap - 0.12, 0.6)), deg_to_rad(base))
+		focus -= Vector3(delta.x, 0, delta.z).normalized() * extra * 0.25
+		yaw = _follow_yaw(target, gap, a)
 		pitch = move_toward(_pitch, desired, PITCH_STEP) if _distance > 0 else desired
-		minimum = (4.68 + gap * 0.37) / sin(desired)
+		minimum = (4.68 + near_gap * 0.37 + extra * 0.07) / sin(desired)
 
-	var swivel := Basis(Vector3.UP, yaw)
-	var axes := swivel * Basis(Vector3.RIGHT, -pitch)
+	var axes := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -pitch)
 	var distance := maxf(minimum, _fit_distance(a, b, focus, axes, bounds))
-	var tracking := not acting and _distance > 0
-	if tracking:
-		distance = maxf(distance, lerpf(_distance, distance, 0.13))
-	var room := _clearance(focus, swivel.z)
-	if distance * cos(pitch) > room:
-		# 求最小安全俯角。每次抬高都要重算头脚投影和相机距离。
-		var high := minf(_pitch + PITCH_STEP, PI / 2) if tracking else PI / 2
-		for n in 11:
-			var mid := (pitch + high) * 0.5
-			var trial := swivel * Basis(Vector3.RIGHT, -mid)
-			if maxf(distance, _fit_distance(a, b, focus, trial, bounds)) * cos(mid) <= room:
-				high = mid
-			else:
-				pitch = mid
-		pitch = high
-		if tracking and distance * cos(pitch) > room:
-			yaw = _wall_turn(focus, yaw, distance * cos(pitch))
-			swivel = Basis(Vector3.UP, yaw)
-		axes = swivel * Basis(Vector3.RIGHT, -pitch)
-		distance = maxf(distance, _fit_distance(a, b, focus, axes, bounds))
 	if not acting:
+		if _distance > 0:
+			distance = maxf(distance, lerpf(_distance, distance, 0.13))
 		_yaw = yaw
 		_pitch = pitch
 		_distance = distance
 	var kick := Vector3(sin(sim.frame * 2.5), cos(sim.frame * 2.8), 0) * _shake
 	var eye := focus + axes * (Vector3.BACK * distance + kick)
-	eye.x = clampf(eye.x, -WALL, WALL)
-	eye.z = clampf(eye.z, -WALL, WALL)
 	camera.transform = Transform3D(axes, eye)
+	_stage.update_visibility(eye)
 	_shake = maxf(0, _shake * 0.8 - 0.003)
 
 
-func _follow_yaw(target: float, gap: float) -> float:
+func _follow_yaw(target: float, gap: float, player: Vector3) -> float:
 	if _distance == 0:
 		return target
-	# 腾空交错时忽略接近零的连线，180 度附近固定选边。
+	# 腾空交错时忽略接近零的连线。
 	if gap <= 0.18:
 		return _yaw
 	var turn := wrapf(target - _yaw, -PI, PI)
 	if absf(turn) > PI - 0.01:
-		turn = PI
+		# 两侧等距时让 W 经由场内转向，避免沿边换位时撞上人物边界。
+		var right := Vector3.RIGHT.rotated(Vector3.UP, _yaw)
+		turn = -PI if player.dot(right) < -0.01 else PI
 	if absf(turn) < 0.005:
 		return _yaw + turn
 	return _yaw + clampf(turn * 0.72, -TURN_STEP, TURN_STEP)
-
-
-## 沿侧墙换位时，如果本帧来不及抬高，先转到允许的最远角度。
-func _wall_turn(focus: Vector3, target: float, radius: float) -> float:
-	var safe := _yaw
-	for n in 9:
-		var mid := (safe + target) * 0.5
-		if radius <= _clearance(focus, Vector3.BACK.rotated(Vector3.UP, mid)):
-			safe = mid
-		else:
-			target = mid
-	return safe
-
-
-func _clearance(center: Vector3, back: Vector3) -> float:
-	var room := INF
-	for axis: int in [0, 2]:
-		if absf(back[axis]) > 0.0001:
-			room = minf(room, (WALL - signf(back[axis]) * center[axis]) / absf(back[axis]))
-	return room
 
 
 func _fit_distance(a: Vector3, b: Vector3, focus: Vector3, axes: Basis, bounds: Vector2) -> float:
@@ -284,7 +240,7 @@ func _on_event(sim: MatchSim, event: Dictionary) -> void:
 
 func _burst(at: Vector3, color: Color, radius: float) -> void:
 	var burst := Impact.new()
-	burst.mesh = Fx.burst(_actors, color)
+	burst.mesh = Fx.burst(self, color)
 	burst.mesh.position = at
 	burst.radius = radius
 	_bursts.append(burst)

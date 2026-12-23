@@ -1,9 +1,10 @@
 extends Node3D
-## 临时山台。远景全部烘成一个顶点色网格，场内只有地面。
+## 临时山台。群山共用一个网格，旗帜和楼阁按所在边分组。
 
 const HALF := MatchSim.ARENA_HALF
 var _materials: Array[ShaderMaterial] = []
 var _geometry := SurfaceTool.new()
+var _sides: Array[MeshInstance3D] = []
 
 
 func _init() -> void:
@@ -26,15 +27,28 @@ func _init() -> void:
 			var height := rng.randf_range(0.025, 0.19 - layer * 0.03) * center.length()
 			var color := Color("c3dbdf").lerp(Color("6082a0"), layer * 0.47)
 			_peak(center, height, center.length() * rng.randf_range(0.08, 0.19), color, rng)
+	var scenery := _surface(_geometry.commit(), preload("battle_scenery.gdshader"))
 	for i in 4:
+		_geometry.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var angle := i * PI / 2.0
 		for side: float in [-1.0, 1.0]:
 			var tower := Vector3(15 * side, -4, -29).rotated(Vector3.UP, angle)
 			_pagoda(tower, 3 if side < 0 else 4)
 			for offset: float in [8.8, 13.3]:
 				_banner(Vector3(side * offset, 0, -HALF - 1.5).rotated(Vector3.UP, angle), angle)
-	_surface(_geometry.commit(), preload("battle_scenery.gdshader"))
+		var group := MeshInstance3D.new()
+		group.mesh = _geometry.commit()
+		group.material_override = scenery
+		add_child(group)
+		_sides.append(group)
 	_geometry.clear()
+
+
+func update_visibility(eye: Vector3) -> void:
+	# 两人始终在台内。镜头越过哪条边，就整组隐藏该边外的布景，角落可同时隐藏两组。
+	for i in _sides.size():
+		var outward := Vector3.FORWARD.rotated(Vector3.UP, i * PI / 2.0)
+		_sides[i].visible = eye.dot(outward) < HALF
 
 
 func set_eclipse(value: float) -> void:

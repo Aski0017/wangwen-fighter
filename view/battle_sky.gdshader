@@ -12,5 +12,6 @@ void fragment() {
 	sky = mix(sky, vec3(1.0,0.98,0.9), clouds * 0.56);
 	float sun = distance(d, normalize(vec3(-1.0,0.116,-0.1)));
 	sky = mix(sky, vec3(1.0,0.99,0.81), 1.0 - smoothstep(0.056,0.058,sun));
+	sky = mix(sky, vec3(0.9,0.93,0.94), smoothstep(0.0, 0.14, -d.y));
 	ALBEDO = mix(sky, vec3(0.055,0.09,0.19), eclipse);
 }

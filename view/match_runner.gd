@@ -34,6 +34,9 @@ func _restart() -> void:
 		FighterData.load_file("res://data/fighters/tangsan.json"))
 	view.reset(sim)
 	hud.reset(DUMMY_NAMES[dummy])
+	# 暂停中重开直接开打，否则新局停在第 0 帧，又没有暂停提示
+	if get_tree().paused:
+		_set_paused(false, "")
 
 
 func _physics_process(_delta: float) -> void:

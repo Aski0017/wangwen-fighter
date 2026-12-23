@@ -1,10 +1,15 @@
 extends Node3D
 ## 人偶以 +Z 为前方。脚、髋、手腕都是局部坐标，停顿时直接保留判定姿势。
 const Fx := preload("battle_fx.gd")
+const Tang := preload("battle_tangsan.gd")
+const Status := preload("battle_status.gd")
+const Art := preload("battle_relic.gd")
 const INK := Color("18213b")
 const TRIM := Color("ffcb70")
 
 var accent: Color
+var tang: Tang
+var status: Status
 var _jade: bool
 var _outline := ShaderMaterial.new()
 var _paints: Dictionary[Color, ShaderMaterial] = {}
@@ -28,7 +33,7 @@ var _nova: MeshInstance3D
 var _flash := 0
 
 
-func _init(jade: bool) -> void:
+func _init(jade: bool, seed_capacity: int) -> void:
 	_jade = jade
 	accent = Fx.JADE if jade else Fx.IRIS
 	var cloth := Color("118882") if jade else Color("5455bd")
@@ -56,6 +61,14 @@ func _init(jade: bool) -> void:
 	else:
 		_part(_head, Vector3(0.115, 0.48, 0.12), Vector3(0, 0.91, -0.32), INK, 1.56).rotation.x = 0.78
 		_part(_head, Vector3(0.14, 0.11, 0.16), Vector3(0, 1.1, -0.15), silk)
+		var crest := Art.new()
+		for s: float in [-1, 1]:
+			for i in 3:
+				var tip := Vector3(s * (0.17 + i * 0.07), 0.51 - 0.084 * i, -0.21)
+				crest.shard(Vector3(0, 0.08, -0.19), tip, Vector3.RIGHT * 0.062,
+					Art.SEA if i == 1 else TRIM)
+		crest.shard(Vector3(0, 0.07, -0.23), Vector3(0, 0.47, -0.23), Vector3.RIGHT * 0.093, Art.SEA)
+		crest.bake(_torso)
 	_box(_head, Vector3(0.075, 0.075, 0.075), Vector3(0, 0.947, 0.188), accent).rotation.z = PI / 4
 	_scarf.position = Vector3(0, 0.58, -0.11)
 	for side: float in [-1.0, 1.0]:
@@ -84,6 +97,11 @@ func _init(jade: bool) -> void:
 		_box(_weapon, Vector3(0.095, 0.22, 1.13), Vector3(0, 0, 0.8), INK)
 		_box(_weapon, Vector3(0.101, 0.034, 1.09), Vector3(0, -0.06, 0.8), accent)
 	_build_effects()
+	status = Status.new(seed_capacity)
+	add_child(status)
+	if not jade:
+		tang = Tang.new()
+		add_child(tang)
 
 
 func _paint(color: Color) -> ShaderMaterial:
@@ -168,13 +186,20 @@ func flash() -> void:
 	_flash = 5
 
 
-func sync(f: FighterState, debug: bool, gap: float) -> void:
+func sync(f: FighterState, foe: FighterState, debug: bool, frame: int, over: bool) -> void:
 	position = f.position
 	rotation.y = f.facing
 	_shadow.position.y = 0.012 - position.y
 	_shadow.scale = Vector3.ONE / (1.0 + position.y * 0.15)
 	var phase := f.phase()
-	_pose(f, phase, gap)
+	_pose(f, phase, f.position.distance_to(foe.position))
+	status.visible = not over and f.action != &"cinematic"
+	if status.visible:
+		status.sync(f)
+	if tang != null:
+		tang.visible = status.visible
+		if tang.visible:
+			tang.sync(f, foe, _rig.transform * _torso.transform * _weapon.position, frame, debug)
 	_guard.visible = f.action in [&"guard", &"guard_stun"]
 	_aura.visible = f.action in [&"charge", &"dash"] or f.burn_timer > 0
 	_wings.visible = _jade and f.awakened()
@@ -185,11 +210,11 @@ func sync(f: FighterState, debug: bool, gap: float) -> void:
 	_aura.rotation.y = f.action_frame * 0.12
 	_aura.scale.y = 1.45 + 0.45 * sin(f.action_frame * 0.32)
 	_weapon.visible = _jade and not f.light() and f.action != &"cinematic"
-	var nova := f.action == &"special" and f.special.kind == "nova"
+	var nova := _jade and f.action == &"special" and f.special.kind == "nova"
 	_nova.visible = nova and phase == "active"
 	if _nova.visible:
 		_nova.scale = Vector3.ONE * f.special.radius
-	_slash.visible = phase == "active" and not nova and not (f.action == &"special" and f.special.kind == "blink")
+	_slash.visible = phase == "active" and (_jade or f.action == &"throw") and not nova and not (f.action == &"special" and f.special.kind == "blink")
 	_slash.position.y = 1.15
 	_slash.rotation.z = 0.38 if f.hit_index % 2 == 0 else -0.38
 	_slash.scale = Vector3.ONE * (1.83 if _weapon.visible else 1.28)
@@ -207,7 +232,11 @@ func sync(f: FighterState, debug: bool, gap: float) -> void:
 			_range.visible = f.special.kind == "strike"
 			reach = f.special.reach + MatchSim.BODY_RADIUS
 		_range.scale = Vector3.ONE * reach
-	var intensity := _flash * 0.14 if _flash > 0 else (0.33 if f.invuln > 0 else 0.0)
+	if over:
+		for node: Node3D in [_guard, _aura, _wings, _windup, _slash, _disk, _range, _nova]:
+			node.hide()
+		_flash = 0
+	var intensity := _flash * 0.14 if _flash > 0 else (0.33 if f.invuln > 0 and not over else 0.0)
 	for paint in _paints.values():
 		paint.set_shader_parameter("flash", intensity)
 	_flash = maxi(_flash - 1, 0)
@@ -254,7 +283,30 @@ func _pose(f: FighterState, phase: String, gap: float) -> void:
 			twist = lerpf(0.58, twist, u)
 			fist = Vector3(-0.39, -0.03, 0.36).lerp(fist, u)
 			blade = Vector3(0.11, -1.32, 0).lerp(blade, u)
+	if not _jade and f.action == &"attack" and phase == "active":
+		match f.move_id:
+			"combo_1":
+				twist = 0.49 if f.hit_index % 2 == 0 else -0.49
+				if f.hit_index % 2:
+					off = Vector3(0.25, 0.53, 0.74)
+					fist = Vector3(-0.42, 0.13, -0.22)
+			"combo_2":
+				twist = 0.0
+				var extension := 0.31 if f.current_hit().effect == "pull" else 0.77
+				fist = Vector3(-0.3, 0.42, extension)
+				off = Vector3(0.3, 0.42, extension)
+			"combo_3":
+				lean = 0.65
+				off.x = 0.7
 	match f.action:
+		&"detonate":
+			fist = Vector3(-0.11, 0.66, 0.53)
+			off = Vector3(0.11, 0.51, 0.56)
+			twist = 0.0
+		&"rooted":
+			hip.y -= 0.14
+			lean = -0.21
+			off = Vector3(0.51, 0.16, 0.12)
 		&"move", &"dash", &"step", &"jump":
 			lean = lerpf(0.26, 0.09, tight) if f.action == &"move" else 0.54
 			fist.z = -0.39

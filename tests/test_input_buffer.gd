@@ -103,3 +103,24 @@ func test_input_kept_during_hitstop() -> void:
 		b.push(_press(), true)
 	_idle(b, 8)
 	eq(b.consume(), &"attack")
+
+
+func test_clear_input_drops_pending_commands() -> void:
+	var data := FighterData.load_file("res://data/fighters/xiaoyan.json")
+	var m := MatchSim.new(data, data)
+	var press := InputFrame.new()
+	press.attack = true
+	var chakra := InputFrame.new()
+	chakra.chakra = true
+	var idle := InputFrame.new()
+	m.fighters[1].hitstop = 3
+	var first: Array[InputFrame] = [idle, chakra]
+	m.tick(first)
+	var second: Array[InputFrame] = [idle, press]
+	m.tick(second)
+	m.clear_input(1)
+	for t in 10:
+		var none: Array[InputFrame] = [idle, idle]
+		m.tick(none)
+	eq(m.fighters[1].action, &"idle", "旧指令不再执行")
+	eq(m.fighters[1].chakra, FighterState.MAX_CHAKRA)

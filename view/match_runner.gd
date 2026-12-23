@@ -1,19 +1,18 @@
 extends Node
 ## 读取键盘和手柄，每个物理帧推进一次 MatchSim，再通知画面。
 
-enum Dummy { STAND, GUARD, ATTACK, HUMAN }
+enum Dummy { STAND, GUARD, CPU_EASY, CPU_NORMAL, CPU_HARD, HUMAN }
 
-const DUMMY_NAMES: Array[String] = ["站着不动", "一直防御", "会还手", "玩家二手柄"]
+const DUMMY_NAMES: Array[String] = ["站着不动", "一直防御", "电脑·简单", "电脑·普通", "电脑·困难", "玩家二手柄"]
 const KO_SLOWMO := 0.25
 const KO_SECONDS := 1.0
 
 var sim: MatchSim
 var view: DebugView
 var hud: DebugHud
-var dummy := Dummy.ATTACK
+var dummy := Dummy.CPU_NORMAL
 var _tick := 0
-var _rng := RandomNumberGenerator.new()
-var _dummy_plan: Array[InputFrame] = []
+var _cpu: CpuPlayer
 
 
 func _ready() -> void:
@@ -29,7 +28,7 @@ func _ready() -> void:
 
 func _restart() -> void:
 	Engine.time_scale = 1.0
-	_dummy_plan.clear()
+	_new_cpu()
 	sim = MatchSim.new(
 		FighterData.load_file("res://data/fighters/xiaoyan.json"),
 		FighterData.load_file("res://data/fighters/tangsan.json"))
@@ -65,7 +64,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_restart()
 			KEY_F3:
 				dummy = ((dummy + 1) % Dummy.size()) as Dummy
-				_dummy_plan.clear()
+				_new_cpu()
+				sim.clear_input(1)
 				hud.set_dummy(DUMMY_NAMES[dummy])
 			KEY_F4:
 				if sim.winner() == -1:
@@ -138,7 +138,7 @@ func _to_relative(player: int, stick: Vector2) -> Vector2:
 	return Vector2(world.dot(right), world.dot(fwd))
 
 
-# ---- 陪练 ----
+# ---- 对手 ----
 
 func _read_opponent() -> InputFrame:
 	match dummy:
@@ -148,44 +148,11 @@ func _read_opponent() -> InputFrame:
 			var g := InputFrame.new()
 			g.guard = true
 			return g
-		Dummy.ATTACK:
-			return _dummy_attack()
+		Dummy.CPU_EASY, Dummy.CPU_NORMAL, Dummy.CPU_HARD:
+			return _cpu.decide(sim)
 	return InputFrame.new()
 
 
-## 简单陪练：走近，随机连招、防御、冲刺或替身。只用于试手感，不是正式的电脑对手。
-func _dummy_attack() -> InputFrame:
-	var me := sim.fighters[1]
-	var distance := me.position.distance_to(sim.fighters[0].position)
-	if me.since_hit == 3 and me.action in [&"hit", &"launched"] and _rng.randf() < 0.08:
-		var s := InputFrame.new()
-		s.substitute = true
-		return s
-	if _dummy_plan.is_empty():
-		var roll := _rng.randf()
-		if distance > 7.0 and roll < 0.3:
-			_plan(1, ["chakra"])
-			_plan(4)
-			_plan(1, ["jump"])
-			_plan(40)
-		elif distance > 2.4:
-			_plan(12, [], Vector2(_rng.randf_range(-0.6, 0.6), 0.8))
-		elif roll < 0.35:
-			_plan(_rng.randi_range(20, 50), ["guard"])
-		elif roll < 0.65:
-			for n in _rng.randi_range(2, 5):
-				_plan(2, ["attack"])
-				_plan(14)
-			_plan(25)
-		else:
-			_plan(_rng.randi_range(15, 40), [], Vector2(_rng.randf_range(-1, 1), -0.4))
-	return _dummy_plan.pop_front()
-
-
-func _plan(ticks: int, keys: Array = [], move := Vector2.ZERO) -> void:
-	for t in ticks:
-		var f := InputFrame.new()
-		f.move = move
-		for k: String in keys:
-			f.set(k, true)
-		_dummy_plan.append(f)
+## 每局、每次换对手都换新的一份，避免沿用上一局的按键和计时。
+func _new_cpu() -> void:
+	_cpu = CpuPlayer.new(1, dummy - Dummy.CPU_EASY, randi())

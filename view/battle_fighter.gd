@@ -19,6 +19,7 @@ var _boots: Array[Node3D] = []
 var _slash := Node3D.new()
 var _windup := Node3D.new()
 var _aura := Node3D.new()
+var _wings := Node3D.new()
 var _shadow := Node3D.new()
 var _guard: MeshInstance3D
 var _range: MeshInstance3D
@@ -141,6 +142,11 @@ func _build_effects() -> void:
 	Fx.orb(_windup, Fx.WHITE, Vector3.ONE * 0.17)
 	Fx.arc(_windup, Fx.GOLD, 0.11).scale = Vector3.ONE * 0.31
 	add_child(_aura)
+	_torso.add_child(_wings)
+	_wings.position = Vector3(0, 0.38, -0.16)
+	if _jade:
+		for side: float in [-1.0, 1.0]:
+			Fx.flame_wing(_wings, side)
 	for i in 9:
 		var dir := Vector3.RIGHT.rotated(Vector3.UP, TAU * i / 9.0)
 		var flame := Fx.orb(_aura, Color(accent if i % 2 else Fx.GOLD, 0.62),
@@ -162,15 +168,20 @@ func flash() -> void:
 	_flash = 5
 
 
-func sync(f: FighterState, debug: bool) -> void:
+func sync(f: FighterState, debug: bool, gap: float) -> void:
 	position = f.position
 	rotation.y = f.facing
 	_shadow.position.y = 0.012 - position.y
 	_shadow.scale = Vector3.ONE / (1.0 + position.y * 0.15)
 	var phase := f.phase()
-	_pose(f, phase)
+	_pose(f, phase, gap)
 	_guard.visible = f.action in [&"guard", &"guard_stun"]
-	_aura.visible = f.awakened() or f.action in [&"charge", &"dash"] or f.burn_timer > 0
+	_aura.visible = f.action in [&"charge", &"dash"] or f.burn_timer > 0
+	_wings.visible = _jade and f.awakened()
+	if _wings.visible:
+		var spread := smoothstep(0.0, MatchSim.AWAKEN_FRAMES * 0.7, f.action_frame) if f.action == &"awaken" else 1.0
+		_wings.scale = Vector3.ONE * maxf(0.01, spread)
+		_wings.rotation = Vector3(0.11 * sin(f.awaken_timer * 0.14), -_torso.rotation.y, 0)
 	_aura.rotation.y = f.action_frame * 0.12
 	_aura.scale.y = 1.45 + 0.45 * sin(f.action_frame * 0.32)
 	_weapon.visible = _jade and not f.light() and f.action != &"cinematic"
@@ -202,7 +213,7 @@ func sync(f: FighterState, debug: bool) -> void:
 	_flash = maxi(_flash - 1, 0)
 
 
-func _pose(f: FighterState, phase: String) -> void:
+func _pose(f: FighterState, phase: String, gap: float) -> void:
 	var beat := float(f.action_frame)
 	var stride := sin(beat * 0.37) if f.action == &"move" else 0.0
 	var lean := 0.09
@@ -212,6 +223,11 @@ func _pose(f: FighterState, phase: String) -> void:
 	var off := Vector3(0.2, 0.52, 0.55)
 	var blade := Vector3(0.26, -2.65, 0.1)
 	var fall := 0.0
+	# 贴身时缩短架势，避免前臂在俯拍下穿进另一人的轮廓。
+	var tight := 1.0 - smoothstep(0.8, 2.2, gap) if f.action in [&"idle", &"move"] else 0.0
+	hip.z -= 0.16 * tight
+	fist.z -= 0.15 * tight
+	off.z -= 0.35 * tight
 	match phase:
 		"startup":
 			hip += Vector3(0, -0.12, -0.14)
@@ -240,9 +256,9 @@ func _pose(f: FighterState, phase: String) -> void:
 			blade = Vector3(0.11, -1.32, 0).lerp(blade, u)
 	match f.action:
 		&"move", &"dash", &"step", &"jump":
-			lean = 0.26 if f.action == &"move" else 0.54
+			lean = lerpf(0.26, 0.09, tight) if f.action == &"move" else 0.54
 			fist.z = -0.39
-			off.z -= stride * 0.29
+			off.z -= stride * 0.29 * (1.0 - tight)
 		&"guard", &"guard_stun":
 			hip.y -= 0.11
 			fist = Vector3(0.05, 0.71, 0.41)
@@ -282,7 +298,8 @@ func _pose(f: FighterState, phase: String) -> void:
 		var elbow := (shoulder + hand) / 2 + Vector3(side * 0.11, -0.21, -0.1)
 		_link(_arms[i * 2], shoulder, elbow)
 		_link(_arms[i * 2 + 1], elbow, hand)
-		var foot := Vector3(side * 0.245, 0.1, side * (0.31 + 0.43 * stride))
+		var step := 0.31 + 0.43 * stride * (1.0 - tight)
+		var foot := Vector3(side * 0.245, 0.1, side * lerpf(step, 0.11, tight) - 0.10 * tight)
 		if f.action == &"move":
 			foot.y += maxf(0, side * cos(beat * 0.37)) * 0.2
 		elif f.airborne() or f.action == &"dash":

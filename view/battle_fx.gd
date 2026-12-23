@@ -76,6 +76,31 @@ static func burst(parent: Node3D, color: Color) -> MeshInstance3D:
 	return _colored(parent, st)
 
 
+## 以肩胛为原点，两层弯曲火羽在翼尖收束。局部 -Z 指向角色背后。
+static func flame_wing(parent: Node3D, side: float) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 7:
+		var u := i / 6.0
+		var start := Vector3(side * 0.14, -0.12 * u, 0)
+		var bend := Vector3(side * (1.02 - 0.5 * u), 0.52 - u * 0.74, -0.5)
+		var tip := Vector3(side * (1.62 - u * 0.9), 1.34 - 1.55 * u, -0.68 - 0.29 * u)
+		for layer in 2:
+			var core := Color(WHITE, 0.98) if layer else Color(JADE, 0.95)
+			var edge := Color(GOLD, 0.92) if layer else Color("09b99566")
+			var prev := start
+			var lip := start
+			for n in range(1, 10):
+				var t := n / 9.0
+				var spine := start.bezier_interpolate(bend, bend, tip, t)
+				var flare := sin(PI * t)
+				var next := spine + Vector3(side * 0.07, -0.25, -0.08) * flare * (0.26 if layer else 1.0)
+				_strip(st, prev, lip, next, spine, core, edge)
+				prev = spine
+				lip = next
+	return _colored(parent, st)
+
+
 static func projectile(p: Projectile, color: Color, item: bool) -> Node3D:
 	var node := Node3D.new()
 	if p.special.hits > 1:

@@ -14,7 +14,7 @@ const HELP := [
 	"I  灵力（长按蓄力）     I → K  冲刺     空格 + J  投技     I → I → J  奥义",
 	"U  异火弹     空格 + U  卸尺 / 背尺     I → J  焰分噬浪尺     I → 方向 + J  三千雷动",
 	"连招分支（W 为前）     JJJ → W + J  八极崩     JJ → K + J  腾空",
-	"F1  判定范围     F2  重开     F3  切换陪练     F4  练习觉醒     Esc  继续",
+	"F1  判定范围     F2  重开     F3  切换对手     F4  练习觉醒     Esc  继续",
 ]
 
 var debug: bool = false
@@ -163,9 +163,9 @@ func _draw_hud() -> void:
 		_banner(mid, bottom * 0.90, _title, _title_color)
 	if _sim.fighters[0].action != &"cinematic":
 		_panel(26, bottom - 45, 194, 30, 1, Color("10192de0"))
-		_text(Vector2(123, bottom - 24), "陪练   /   " + _dummy, 15, PAPER)
+		_text(Vector2(123, bottom - 24), "对手   /   " + _dummy, 15, PAPER)
 		_panel(size.x - 26, bottom - 45, 248, 30, -1, Color("10192de0"))
-		_text(Vector2(size.x - 150, bottom - 24), "F3  切换陪练      Esc  暂停 / 操作", 15, PAPER)
+		_text(Vector2(size.x - 150, bottom - 24), "F3  切换对手      Esc  暂停 / 操作", 15, PAPER)
 	if not _pause.is_empty():
 		_canvas.draw_rect(Rect2(Vector2.ZERO, size), Color("08122ade"))
 		_text(Vector2(mid, bottom / 2 - 100), _pause, 39, GOLD, true)

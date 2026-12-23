@@ -14,12 +14,17 @@ var chakra := MAX_CHAKRA
 var guard := MAX_GUARD
 var subs := MAX_SUBS
 var seeds := 0
+var seed_timer := 0
+var poison_timer := 0
+## 定身时保存保护时长，脱离后才开始倒计时。
+var root_immunity := 0
+var cage_center := Vector3.ZERO
 var position := Vector3.ZERO
 ## 米/秒
 var velocity := Vector3.ZERO
 ## 弧度，正前方为 forward()
 var facing := 0.0
-## idle move jump special stance awaken cinematic
+## idle move jump special stance awaken cinematic rooted detonate
 ##  step dash charge attack throw guard guard_stun guard_broken hit launched down getup ko
 var action: StringName = &"idle"
 ## 当前动作进行到第几帧，从 1 开始
@@ -101,17 +106,30 @@ func can_awaken() -> bool:
 
 
 func light() -> bool:
-	return unarmed or awakened()
+	return unarmed or (awakened() and data.trait_kind == "unarmed")
+
+
+func walk_multiplier() -> float:
+	if awakened():
+		return data.awaken.speed_multiplier
+	return data.unarmed.speed_multiplier if unarmed else 1.0
 
 
 func hit_startup() -> int:
-	return current_hit().startup * 8 / 10 if light() else current_hit().startup
+	var startup := current_hit().startup
+	if awakened():
+		return startup * data.awaken.startup_percent / 100
+	return startup * data.unarmed.startup_percent / 100 if unarmed else startup
 
 
 func hit_reach() -> float:
 	if awakened():
-		return 2.6
-	return maxf(current_hit().reach * 0.65, 1.6) if unarmed else current_hit().reach
+		if data.awaken.fixed_reach > 0.0:
+			return data.awaken.fixed_reach
+		return current_hit().reach * data.awaken.reach_multiplier
+	if unarmed:
+		return maxf(current_hit().reach * data.unarmed.reach_multiplier, data.unarmed.min_reach)
+	return current_hit().reach
 
 
 ## 当前动作的阶段："startup"、"active"、"recovery"，非攻击时为空。

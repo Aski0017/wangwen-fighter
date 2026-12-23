@@ -1,5 +1,19 @@
 {
   "id": "tangsan",
+  "trait": "detonate",
+  "detonate": {
+    "max_seeds": 3, "seed_duration": 600, "action_frames": 18,
+    "damage": 40, "root_frames": 60, "immunity_frames": 120
+  },
+  "poison": {"duration": 240, "interval": 30, "damage": 4},
+  "awaken": {
+    "combo_damage_percent": 100,
+    "startup_percent": 100,
+    "reach_multiplier": 1.6,
+    "speed_multiplier": 1.0,
+    "burn": null,
+    "clear_chakra": false
+  },
   "branches": [
     {"command": "attack_back", "at": 2, "move": "combo_2"},
     {"command": "attack_up", "at": 3, "move": "combo_3"}
@@ -16,14 +30,21 @@
       {"startup": 8, "active": 3, "recovery": 12, "damage": 22, "reach": 1.8, "heavy": false, "effect": "", "seeds": 0},
       {"startup": 8, "active": 3, "recovery": 12, "damage": 22, "reach": 1.8, "heavy": false, "effect": "", "seeds": 0},
       {"startup": 14, "active": 6, "recovery": 18, "damage": 20, "reach": 6.0, "heavy": false, "effect": "", "seeds": 1},
-      {"startup": 12, "active": 6, "recovery": 22, "damage": 40, "reach": 6.0, "heavy": false, "effect": "pull", "seeds": 1}
+      {"startup": 12, "active": 6, "recovery": 22, "damage": 40, "reach": 6.0, "heavy": false, "effect": "pull", "pull_distance": 1.5, "seeds": 1}
     ],
     "combo_3": [
       {"startup": 8, "active": 3, "recovery": 12, "damage": 22, "reach": 1.8, "heavy": false, "effect": "", "seeds": 0},
       {"startup": 8, "active": 3, "recovery": 12, "damage": 22, "reach": 1.8, "heavy": false, "effect": "", "seeds": 0},
       {"startup": 10, "active": 3, "recovery": 14, "damage": 26, "reach": 1.8, "heavy": false, "effect": "", "seeds": 0},
       {"startup": 11, "active": 4, "recovery": 16, "damage": 40, "reach": 1.8, "heavy": false, "effect": "launch", "seeds": 0},
-      {"startup": 14, "active": 6, "recovery": 24, "damage": 50, "reach": 1.8, "heavy": true, "effect": "slam", "seeds": 0}
+      {"startup": 14, "active": 6, "recovery": 24, "damage": 50, "reach": 1.8, "heavy": true, "effect": "slam", "poison": true, "seeds": 0}
     ]
+  },
+  "specials": {
+    "item": {"name": "暗器", "kind": "dart", "cost": 0, "startup": 10, "active": 1, "recovery": 16, "damage": 12, "reach": 14.0, "radius": 0.25, "speed": 26.0, "charge_frames": 30,
+      "charged": {"name": "诸葛神弩", "kind": "volley", "cost": 0, "startup": 10, "active": 1, "recovery": 16, "damage": 10, "reach": 14.0, "radius": 0.25, "speed": 26.0, "shots": 5, "interval": 4, "seeds": 1}},
+    "skill_1": {"name": "蓝银囚笼", "kind": "cage", "cost": 25, "startup": 26, "active": 6, "recovery": 28, "damage": 50, "radius": 1.5, "predict_frames": 20, "root_frames": 45, "seeds": 1},
+    "skill_2": {"name": "蓝银霸王枪", "kind": "line", "cost": 30, "startup": 18, "active": 8, "recovery": 28, "damage": 80, "reach": 9.0, "width": 1.0, "effect": "knockback", "heavy": true},
+    "ultimate": {"name": "修罗神技·诛灭", "kind": "lunge", "cost": 50, "startup": 22, "active": 8, "recovery": 40, "damage": 220, "distance": 5.0, "reach": 0.8, "cinematic": 180, "heavy": true}
   }
 }

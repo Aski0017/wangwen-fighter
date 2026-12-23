@@ -49,6 +49,9 @@ func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
 	for e in events:
 		if e["type"] == "guard_break":
 			_break_fade = 45
+		elif e["type"] == "detonate":
+			_title = "寄生·引爆"
+			_title_fade = 40
 		elif e["type"] == "special" and e["slot"] != &"item":
 			_title = e["name"]
 			_title_fade = 55
@@ -115,10 +118,21 @@ func _draw_fighter(i: int, size: Vector2) -> void:
 		_canvas.draw_circle(Vector2(cx, 84), 9, Color(0.35, 0.9, 0.45) if n < f.subs else Color(0.15, 0.15, 0.15, 0.7))
 	_text(Vector2(x, 32), "%s  %d" % [NAMES[i], f.hp], 20, Color.WHITE, w, HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT)
 	var align := HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT
+	var status := PackedStringArray()
+	if f.seeds > 0:
+		status.append("种子 ×%d  %.1f秒" % [f.seeds, f.seed_timer * MatchSim.TICK])
+	if f.action == &"rooted":
+		status.append("定身 %.1f秒" % (f.stun * MatchSim.TICK))
+	elif f.root_immunity > 0:
+		status.append("免定身 %.1f秒" % (f.root_immunity * MatchSim.TICK))
+	if f.poison_timer > 0:
+		status.append("中毒 %.1f秒" % (f.poison_timer * MatchSim.TICK))
+	if not status.is_empty():
+		_text(Vector2(x, 185), "   ".join(status), 17, Color(0.6, 1.0, 0.95), w, align)
 	if f.awakened():
 		_bar(Rect2(x, 94, w * 0.6, 5) if i == 0 else Rect2(x + w * 0.4, 94, w * 0.6, 5), float(f.awaken_timer) / MatchSim.AWAKEN_DURATION, Color(1.0, 0.5, 0.1), i, true)
 	elif f.can_awaken() and _sim.frame % 40 < 28:
-		_text(Vector2(x, 200), "可觉醒（按 O）" if i == 0 else "可觉醒", 24, Color(1.0, 0.6, 0.2), w, align)
+		_text(Vector2(x, 218 if not status.is_empty() else 200), "可觉醒（按 O）" if i == 0 else "可觉醒", 24, Color(1.0, 0.6, 0.2), w, align)
 	if _combo_fade[i] > 0 and _combo[i] > 1:
 		var text := "%d 连击  %d" % [_combo[i], _combo_damage[i]]
 		_text(Vector2(x, 160), text, 34, Color(1, 0.85, 0.3, minf(_combo_fade[i] / 20.0, 1.0)), w, HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT)

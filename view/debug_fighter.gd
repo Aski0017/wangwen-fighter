@@ -11,6 +11,10 @@ var _arm_mat: StandardMaterial3D
 var _range: MeshInstance3D
 var _flash := 0
 var _wings := Node3D.new()
+var _roots := Node3D.new()
+var _cage := Node3D.new()
+var _spear := Node3D.new()
+var _seeds: Array[MeshInstance3D] = []
 
 
 func _init(body_color: Color, weapon_length: float) -> void:
@@ -55,11 +59,66 @@ func _init(body_color: Color, weapon_length: float) -> void:
 	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_range = _add(self, ring, ring_mat, Vector3(0, 0.03, 0))
 	_range.visible = false
+	_build_vines(_roots, 0.52)
+	_build_vines(_cage, 1.0)
+	add_child(_spear)
+	var shaft := BoxMesh.new()
+	shaft.size = Vector3(0.12, 0.12, 0.9)
+	_add(_spear, shaft, _mat(Color(0.18, 0.64, 1.0)), Vector3(0, 0, 0.45))
+	var tip := CylinderMesh.new()
+	tip.top_radius = 0.0
+	tip.bottom_radius = 0.28
+	tip.height = 0.2
+	_add(_spear, tip, _mat(Color(0.65, 1.0, 1.0)), Vector3(0, 0, 0.9)).rotation.x = PI / 2
+	_spear.position.y = 1.0
+
+
+func _build_vines(parent: Node3D, radius: float) -> void:
+	add_child(parent)
+	var vine := _mat(Color(0.1, 0.42, 0.95))
+	vine.emission = Color(0.04, 0.25, 0.6)
+	for i in 8:
+		var bar := CylinderMesh.new()
+		bar.top_radius = 0.01
+		bar.bottom_radius = 0.07
+		bar.height = 1.7
+		var a := TAU * i / 8
+		_add(parent, bar, vine, Vector3(cos(a) * radius, 0.85, sin(a) * radius))
+	for h: float in [0.08, 0.7, 1.25]:
+		var ring := TorusMesh.new()
+		ring.inner_radius = radius - 0.04
+		ring.outer_radius = radius + 0.04
+		_add(parent, ring, vine, Vector3(0, h, 0))
+
+
+func _sync_status(s: FighterState) -> void:
+	_roots.visible = s.action == &"rooted"
+	_roots.rotation.y = s.action_frame * 0.04
+	while _seeds.size() < s.seeds:
+		var seed_mesh := SphereMesh.new()
+		seed_mesh.radius = 0.085
+		seed_mesh.height = 0.23
+		var seed_mat := _mat(Color(0.2, 1.0, 0.65))
+		seed_mat.emission = Color(0.1, 0.6, 0.4)
+		_seeds.append(_add(self, seed_mesh, seed_mat, Vector3.ZERO))
+	for n in _seeds.size():
+		_seeds[n].visible = n < s.seeds
+		_seeds[n].position = Vector3((n - (s.seeds - 1) * 0.5) * 0.24, 2.12, 0)
+	var active := s.action == &"special" and s.phase() == "active"
+	_spear.visible = active and s.special.kind == "line"
+	if _spear.visible:
+		_spear.scale = Vector3(s.special.width, 1.0, s.special.reach)
+	_cage.visible = active and s.special.kind == "cage"
+	if _cage.visible:
+		_cage.position = (s.cage_center - s.position).rotated(Vector3.UP, -s.facing)
+		_cage.position.y = -s.position.y
+		_cage.scale = Vector3(s.special.radius, 1.0, s.special.radius)
 
 
 func sync(s: FighterState, debug: bool) -> void:
 	position = s.position
 	rotation.y = s.facing
+	_sync_status(s)
 	var target := _pose(s)
 	# 停顿时冻结姿势，只做细微抖动
 	if s.hitstop == 0:
@@ -78,12 +137,16 @@ func sync(s: FighterState, debug: bool) -> void:
 	var emit := Color.BLACK
 	if _flash > 0:
 		emit = Color.WHITE
+	elif s.action == &"special" and s.special.kind == "lunge":
+		emit = Color(1.0, 0.04, 0.1) if s.phase() == "active" else Color(0.42, 0.01, 0.05)
 	elif s.phase() == "active":
 		emit = Color(0.9, 0.35, 0.1)
 	elif s.action == &"awaken" or (s.action == &"special" and s.charged > 0 and s.charged % 6 < 3):
 		emit = Color(1.0, 0.45, 0.1)
 	elif s.burn_timer > 0 and s.burn_timer % 10 < 4:
 		emit = Color(0.8, 0.2, 0.0)
+	elif s.poison_timer > 0 and s.poison_timer % 24 < 12:
+		emit = Color(0.46, 0.08, 0.68)
 	elif s.action == &"charge":
 		emit = Color(0.1, 0.5, 0.9) * (0.6 + 0.4 * sin(s.action_frame * 0.4))
 	elif s.action == &"guard_broken":
@@ -92,6 +155,8 @@ func sync(s: FighterState, debug: bool) -> void:
 	_arm_mat.emission = emit
 	visible = s.invuln == 0 or s.action in [&"step", &"awaken"] or s.invuln % 4 < 2
 	_range.visible = debug and s.phase() == "active"
+	if _cage.visible or _spear.visible:
+		_range.visible = false
 	if _range.visible:
 		var r := MatchSim.THROW_RANGE
 		if s.action == &"attack":
@@ -135,6 +200,9 @@ func _pose(s: FighterState) -> Dictionary:
 		&"awaken":
 			arm = Vector3(-1.4, 0, 0)
 			offset.y = 0.4
+		&"detonate":
+			arm = Vector3(-0.35, 0.8, 0)
+			reach = 0.45
 		&"stance":
 			body = Vector3(0.6, 0, 0)
 		&"cinematic":
@@ -146,7 +214,7 @@ func _pose(s: FighterState) -> Dictionary:
 		&"charge":
 			arm = Vector3(0.6, -0.8, 0)
 			offset.y = -0.12
-		&"hit", &"guard_broken":
+		&"hit", &"guard_broken", &"rooted":
 			body = Vector3(-0.45, 0, 0)
 		&"launched":
 			body = Vector3(-1.1, 0, 0)

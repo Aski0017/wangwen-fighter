@@ -79,7 +79,7 @@ func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
 	for i in 2:
 		var f := sim.fighters[i]
 		_move_time[i] = maxi(0, _move_time[i] - 1)
-		if not _jade(i):
+		if not _jade(i) and (sim.winner() == -1 or f.hit_done):
 			if f.action == &"attack":
 				_moves[i] = COMBOS[f.move_id]
 				_move_time[i] = 12
@@ -117,11 +117,6 @@ func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
 			"cinematic":
 				_move_time = [0, 0]
 				_announce(i, event["name"], event["frames"] + MatchSim.HITSTOP_ULTIMATE)
-	if sim.winner() != -1:
-		_title_time = 0
-		_move_time = [0, 0]
-		_hint_time = [0, 0]
-		_linger = [0, 0]
 	_canvas.queue_redraw()
 
 
@@ -159,7 +154,7 @@ func _draw_hud() -> void:
 	if win != -1:
 		_banner(mid, bottom * 0.45, "平 局" if win == 2 else NAMES[0 if _jade(win) else 1] + "   胜", GOLD)
 		_text(Vector2(mid, bottom * 0.45 + 67), "F2   重开", 21, PAPER)
-	elif _title_time > 0:
+	if _title_time > 0:
 		_banner(mid, bottom * 0.90, _title, _title_color)
 	if _sim.fighters[0].action != &"cinematic":
 		_panel(26, bottom - 45, 194, 30, 1, Color("10192de0"))
@@ -205,8 +200,7 @@ func _draw_side(i: int, width: float) -> void:
 	_text(Vector2(x + side * 44, 44), NAMES[0 if _jade(i) else 1], 24, PAPER, true)
 	_text(Vector2(x + side * (span - 65), 44), "%d / %d" % [f.hp, FighterState.MAX_HP], 16, PAPER)
 	_draw_crest(Vector2(edge + 62 * side, 62), accent, i)
-	if _sim.winner() != -1:
-		return
+	var playing := _sim.winner() == -1
 	var status := ""
 	if f.awakened():
 		status = ("毁灭火体" if _jade(i) else "海神三叉戟") + "  " + _seconds(f.awaken_timer)
@@ -224,7 +218,8 @@ func _draw_side(i: int, width: float) -> void:
 		var tint := GOLD if _hint_time[i] > 0 or phase == "startup" else (accent if phase == "active" else Color("bac7de"))
 		_panel(x, 117, 106, 29, side, INK)
 		_text(Vector2(x + side * 53, 138), label, 17, tint)
-	_draw_conditions(f, x + side * 112, side)
+	if playing:
+		_draw_conditions(f, x + side * 112, side)
 	if _move_time[i] > 0:
 		var y := 181.0 if debug else 153.0
 		var w := maxf(166.0, _moves[i].length() * 28.0 + 56)
@@ -234,7 +229,7 @@ func _draw_side(i: int, width: float) -> void:
 		_text(Vector2(x + side * w / 2, y + 30), _moves[i], 27, PAPER, true)
 	if _linger[i] > 0:
 		_text(Vector2(x + side * 101, (252 if debug else 224) if _move_time[i] > 0 else 194), _combo[i], 25, GOLD)
-	if not _jade(i) and _sim.fighters[1 - i].seeds >= f.data.detonate.max_seeds and f.action != &"cinematic":
+	if playing and not _jade(i) and _sim.fighters[1 - i].seeds >= f.data.detonate.max_seeds and f.action != &"cinematic":
 		var y := 273.0 if debug else 239.0
 		_panel(x, y, 194, 29, side, INK)
 		_text(Vector2(x + side * 92, y + 21), "空格 + U  引爆" if i == 0 else "RB + X  引爆", 17, GOLD)

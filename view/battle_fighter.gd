@@ -193,11 +193,13 @@ func sync(f: FighterState, foe: FighterState, debug: bool, frame: int, over: boo
 	_shadow.scale = Vector3.ONE / (1.0 + position.y * 0.15)
 	var phase := f.phase()
 	_pose(f, phase, f.position.distance_to(foe.position))
+	# 判胜后种子、毒等计时停止，动作和命中停顿仍会推进。
 	status.visible = not over and f.action != &"cinematic"
 	if status.visible:
 		status.sync(f)
 	if tang != null:
-		tang.visible = status.visible
+		# 只播完已经命中的这一击，避免预读的下一招在判胜后重新亮起。
+		tang.visible = status.visible or (over and f.hp > 0 and f.hit_done and phase == "active")
 		if tang.visible:
 			tang.sync(f, foe, _rig.transform * _torso.transform * _weapon.position, frame, debug)
 	_guard.visible = f.action in [&"guard", &"guard_stun"]
@@ -218,7 +220,7 @@ func sync(f: FighterState, foe: FighterState, debug: bool, frame: int, over: boo
 	_slash.position.y = 1.15
 	_slash.rotation.z = 0.38 if f.hit_index % 2 == 0 else -0.38
 	_slash.scale = Vector3.ONE * (1.83 if _weapon.visible else 1.28)
-	_windup.visible = phase == "startup"
+	_windup.visible = phase == "startup" and (_jade or not over)
 	_windup.rotation.x = f.action_frame * 0.22 + f.charged * 0.15
 	_windup.scale = Vector3.ONE * (0.72 + f.charged * 0.025 if f.action == &"special" else 0.78)
 	_disk.visible = debug and _nova.visible
@@ -232,11 +234,7 @@ func sync(f: FighterState, foe: FighterState, debug: bool, frame: int, over: boo
 			_range.visible = f.special.kind == "strike"
 			reach = f.special.reach + MatchSim.BODY_RADIUS
 		_range.scale = Vector3.ONE * reach
-	if over:
-		for node: Node3D in [_guard, _aura, _wings, _windup, _slash, _disk, _range, _nova]:
-			node.hide()
-		_flash = 0
-	var intensity := _flash * 0.14 if _flash > 0 else (0.33 if f.invuln > 0 and not over else 0.0)
+	var intensity := _flash * 0.14 if _flash > 0 else (0.33 if f.invuln > 0 else 0.0)
 	for paint in _paints.values():
 		paint.set_shader_parameter("flash", intensity)
 	_flash = maxi(_flash - 1, 0)

@@ -72,12 +72,7 @@ func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
 	for i in 2:
 		_fighters[i].sync(sim.fighters[i], sim.fighters[1 - i], debug, sim.frame, over)
 	_sync_shots(sim)
-	if over:
-		_clear_bursts()
-		_clear_cinematic()
-		_shake = 0.0
-		_frame_pair(sim, -1.0)
-		return
+	# 判胜后仍按模拟帧播放最后一击。只有重开才立即清空命中效果。
 	var progress := _cinematic(sim)
 	_frame_pair(sim, progress)
 	_sync_bursts()
@@ -190,7 +185,7 @@ func _frame_pair(sim: MatchSim, cinematic: float) -> void:
 			distance = maxf(distance, _fit_point(rim, focus, axes, bounds, 0.68))
 	if not acting:
 		for f in sim.fighters:
-			if f.seeds > 0 or f.poison_timer > 0:
+			if sim.winner() == -1 and (f.seeds > 0 or f.poison_timer > 0):
 				distance = maxf(distance, _fit_point(f.position + Vector3.UP * 2.4, focus, axes, bounds))
 		for fighter in _fighters:
 			if fighter.tang != null and fighter.tang.visible:

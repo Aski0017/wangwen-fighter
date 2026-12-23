@@ -8,17 +8,17 @@ const KO_SLOWMO := 0.25
 const KO_SECONDS := 1.0
 
 var sim: MatchSim
-var view: DebugView
-var hud: DebugHud
+var view: BattleView
+var hud: BattleHud
 var dummy := Dummy.CPU_NORMAL
 var _tick := 0
 var _cpu: CpuPlayer
 
 
 func _ready() -> void:
-	view = DebugView.new()
+	view = BattleView.new()
 	add_child(view)
-	hud = DebugHud.new()
+	hud = BattleHud.new()
 	add_child(hud)
 	Input.joy_connection_changed.connect(_on_joy_changed)
 	if Input.get_connected_joypads().size() >= 2:

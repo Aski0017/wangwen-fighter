@@ -5,6 +5,8 @@ extends Node3D
 const Fighter := preload("battle_fighter.gd")
 const Stage := preload("battle_stage.gd")
 const Fx := preload("battle_fx.gd")
+const Art := preload("battle_relic.gd")
+const Finisher := preload("battle_finisher.gd")
 const TURN_STEP := deg_to_rad(7.5)
 const PITCH_STEP := deg_to_rad(3.0)
 
@@ -16,6 +18,7 @@ var _fighters: Array[Fighter] = []
 var _shots: Dictionary[Projectile, Node3D] = {}
 var _bursts: Array[Impact] = []
 var _lotus: Node3D
+var _finisher: Finisher
 var _yaw := 0.0
 var _pitch := 0.0
 var _distance := 0.0
@@ -44,17 +47,17 @@ func reset(sim: MatchSim) -> void:
 	for player in _sounds.values():
 		player.stop()
 	for fighter in _fighters:
-		fighter.queue_free()
+		fighter.free()
 	_fighters.clear()
 	for shot in _shots.values():
-		shot.queue_free()
+		shot.free()
 	_shots.clear()
-	for burst in _bursts:
-		burst.mesh.queue_free()
-	_bursts.clear()
+	_clear_bursts()
 	_clear_cinematic()
-	for state in sim.fighters:
-		var fighter := Fighter.new(state.data.id == "xiaoyan")
+	for i in 2:
+		var source := sim.fighters[1 - i].data
+		var capacity := source.detonate.max_seeds if source.trait_kind == "detonate" else 0
+		var fighter := Fighter.new(sim.fighters[i].data.id == "xiaoyan", capacity)
 		add_child(fighter)
 		_fighters.append(fighter)
 	_distance = 0.0
@@ -65,10 +68,11 @@ func reset(sim: MatchSim) -> void:
 func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
 	for e in events:
 		_on_event(sim, e)
-	var gap := sim.fighters[0].position.distance_to(sim.fighters[1].position)
+	var over := sim.winner() != -1
 	for i in 2:
-		_fighters[i].sync(sim.fighters[i], debug, gap)
+		_fighters[i].sync(sim.fighters[i], sim.fighters[1 - i], debug, sim.frame, over)
 	_sync_shots(sim)
+	# 判胜后仍按模拟帧播放最后一击。只有重开才立即清空命中效果。
 	var progress := _cinematic(sim)
 	_frame_pair(sim, progress)
 	_sync_bursts()
@@ -77,15 +81,22 @@ func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
 func _sync_shots(sim: MatchSim) -> void:
 	for p in _shots.keys():
 		if not sim.projectiles.has(p):
-			_shots[p].queue_free()
+			_shots[p].free()
 			_shots.erase(p)
 	for p in sim.projectiles:
 		if not _shots.has(p):
 			var item: SpecialData = sim.fighters[p.owner].data.specials.get("item")
 			var is_item := item != null and (item == p.special or item.charged == p.special)
-			var shot := Fx.projectile(p, _fighters[p.owner].accent, is_item)
-			add_child(shot)
-			_shots[p] = shot
+			if p.special.kind in ["dart", "volley"]:
+				var dart := Art.new()
+				dart.dart(p.volley != null)
+				var bolt := dart.bake(self, true)
+				bolt.scale *= p.special.radius
+				_shots[p] = bolt
+			else:
+				var shot := Fx.projectile(p, _fighters[p.owner].accent, is_item)
+				add_child(shot)
+				_shots[p] = shot
 		var node := _shots[p]
 		node.position = p.position + Vector3.UP * 0.94
 		node.rotation.y = p.age * 0.18 if p.special.hits > 1 else atan2(p.direction.x, p.direction.z)
@@ -97,11 +108,17 @@ func _cinematic(sim: MatchSim) -> float:
 		if f.action != &"cinematic" or f.cinematic_timer <= 0:
 			continue
 		var foe := sim.fighters[1 - i].position
-		if _lotus == null:
-			_lotus = Fx.lotus(self, f.special.ends_awaken)
 		var t := 1.0 - float(f.cinematic_timer) / f.special.cinematic
 		var bloom := smoothstep(0.66, 1.0, t)
 		_stage.set_eclipse(smoothstep(0, 0.22, t) * (1.0 - bloom * 0.42))
+		if _fighters[i].tang != null:
+			if _finisher == null:
+				_finisher = Finisher.new(f.special.ends_awaken)
+				add_child(_finisher)
+			_finisher.sync(f.position, foe, t)
+			return t
+		if _lotus == null:
+			_lotus = Fx.lotus(self, f.special.ends_awaken)
 		_lotus.position = f.position.lerp(foe, 0.41 + 0.59 * smoothstep(0.53, 0.79, t))
 		_lotus.position.y += 1.12 - 0.57 * bloom
 		_lotus.rotation.y = t * 7.0
@@ -113,8 +130,12 @@ func _cinematic(sim: MatchSim) -> float:
 
 
 func _clear_cinematic() -> void:
+	if _finisher != null:
+		_finisher.free()
+		_finisher = null
+		_stage.set_eclipse(0.0)
 	if _lotus != null:
-		_lotus.queue_free()
+		_lotus.free()
 		_lotus = null
 		_stage.set_eclipse(0.0)
 
@@ -153,7 +174,26 @@ func _frame_pair(sim: MatchSim, cinematic: float) -> void:
 
 	var axes := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -pitch)
 	var distance := maxf(minimum, _fit_distance(a, b, focus, axes, bounds))
+	if _finisher != null:
+		# 延用同一环绕方向，按剑尖、光弧和地阵的实际外沿为唐三的演出留白。
+		var height := maxf(1.6 * _finisher.blade.scale.y, 1.39 * _finisher.orbit.scale.x)
+		var tip := _finisher.blade.position + Vector3.UP * height
+		distance = maxf(distance, _fit_point(tip, focus, axes, bounds))
+		var radius := _finisher.seal.scale.x
+		for i in 12:
+			var rim := _finisher.seal.position + Vector3.BACK.rotated(Vector3.UP, TAU * i / 12) * radius
+			distance = maxf(distance, _fit_point(rim, focus, axes, bounds, 0.68))
 	if not acting:
+		for f in sim.fighters:
+			if sim.winner() == -1 and (f.seeds > 0 or f.poison_timer > 0):
+				distance = maxf(distance, _fit_point(f.position + Vector3.UP * 2.4, focus, axes, bounds))
+		for fighter in _fighters:
+			if fighter.tang != null and fighter.tang.visible:
+				for point in fighter.tang.framing:
+					distance = maxf(distance, _fit_point(point, focus, axes, bounds))
+		for p in _shots:
+			if p.special.kind in ["dart", "volley"]:
+				distance = maxf(distance, _fit_point(_shots[p].position, focus, axes, bounds))
 		if _distance > 0:
 			distance = maxf(distance, lerpf(_distance, distance, 0.13))
 		_yaw = yaw
@@ -164,6 +204,13 @@ func _frame_pair(sim: MatchSim, cinematic: float) -> void:
 	camera.transform = Transform3D(axes, eye)
 	_stage.update_visibility(eye)
 	_shake = maxf(0, _shake * 0.8 - 0.003)
+
+
+func _fit_point(point: Vector3, focus: Vector3, axes: Basis, bounds: Vector2, bottom := 0.85) -> float:
+	var p := axes.transposed() * (point - focus)
+	var fit_x := (absf(p.x) + 0.28) / (bounds.x * 0.91)
+	var fit_y := (absf(p.y) + 0.24) / (bounds.y * (0.66 if p.y > 0 else bottom))
+	return p.z + maxf(fit_x, fit_y)
 
 
 func _follow_yaw(target: float, gap: float, player: Vector3) -> float:
@@ -201,6 +248,9 @@ func _on_event(sim: MatchSim, event: Dictionary) -> void:
 	var target := sim.fighters[1 - i].position + Vector3.UP
 	var color := _fighters[i].accent
 	match event["type"]:
+		"detonate":
+			_burst(target, Art.VINE, 1.83)
+			_burst(target, Fx.IRIS, 1.22)
 		"hit", "throw", "cinematic_end":
 			var heavy: bool = event.get("heavy", true)
 			_sounds["heavy" if heavy else "light"].play()
@@ -246,6 +296,12 @@ func _burst(at: Vector3, color: Color, radius: float) -> void:
 	_bursts.append(burst)
 
 
+func _clear_bursts() -> void:
+	for burst in _bursts:
+		burst.mesh.free()
+	_bursts.clear()
+
+
 func _sync_bursts() -> void:
 	for i in range(_bursts.size() - 1, -1, -1):
 		var burst := _bursts[i]
@@ -254,7 +310,7 @@ func _sync_bursts() -> void:
 		(burst.mesh.material_override as StandardMaterial3D).albedo_color.a = 1.0 - t
 		burst.age += 1
 		if burst.age >= 13:
-			burst.mesh.queue_free()
+			burst.mesh.free()
 			_bursts.remove_at(i)
 
 

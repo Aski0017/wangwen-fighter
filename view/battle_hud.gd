@@ -2,17 +2,19 @@ class_name BattleHud
 extends CanvasLayer
 
 const Fx := preload("battle_fx.gd")
+const Tang := preload("battle_tangsan.gd")
 const INK := Color("10192d")
 const PAPER := Color("fff5d9")
 const GOLD := Color("ffd484")
 const NAMES: Array[String] = ["萧炎", "唐三"]
+const COMBOS := {"combo_1": "玄玉手", "combo_2": "蓝银缠绕", "combo_3": "八蛛矛"}
 const PHASES := {"startup": "前 摇", "active": "判 定", "recovery": "收 招"}
 const HELP := [
 	"WASD  移动     J  攻击     K  跳跃 / 闪步     空格  防御     L  替身     O  觉醒",
 	"I  灵力（长按蓄力）     I → K  冲刺     空格 + J  投技     I → I → J  奥义",
 	"U  异火弹     空格 + U  卸尺 / 背尺     I → J  焰分噬浪尺     I → 方向 + J  三千雷动",
 	"连招分支（W 为前）     JJJ → W + J  八极崩     JJ → K + J  腾空",
-	"F1  判定范围     F2  重开     F3  切换陪练     F4  练习觉醒     Esc  继续",
+	"F1  判定范围     F2  重开     F3  切换对手     F4  练习觉醒     Esc  继续",
 ]
 
 var debug: bool = false
@@ -30,6 +32,8 @@ var _hint_time: Array[int] = []
 var _title := ""
 var _title_time := 0
 var _title_color := GOLD
+var _moves: Array[String] = []
+var _move_time: Array[int] = []
 
 
 func _init() -> void:
@@ -52,6 +56,9 @@ func reset(dummy_name: String) -> void:
 	_hint = ["", ""]
 	_hint_time = [0, 0]
 	_title_time = 0
+	_title = ""
+	_moves = ["", ""]
+	_move_time = [0, 0]
 	_pause = ""
 	set_dummy(dummy_name)
 
@@ -71,6 +78,17 @@ func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
 	_title_time = maxi(0, _title_time - 1)
 	for i in 2:
 		var f := sim.fighters[i]
+		_move_time[i] = maxi(0, _move_time[i] - 1)
+		if not _jade(i) and (sim.winner() == -1 or f.hit_done):
+			if f.action == &"attack":
+				_moves[i] = COMBOS[f.move_id]
+				_move_time[i] = 12
+			elif f.action == &"special" and f.special.kind == "dart" and f.charged >= f.special.charge_frames:
+				_moves[i] = f.special.charged.name
+				_move_time[i] = 26
+			elif f.action == &"special" and f.special.kind == "cage" and f.action_frame == f.special.startup:
+				if Tang.cage_offstage(f.cage_center, f.special.radius):
+					_moves[i] = f.special.name + " · 落点出界"
 		_hint_time[i] = maxi(0, _hint_time[i] - 1)
 		_linger[i] = maxi(0, _linger[i] - 1)
 		if f.combo_hits > 0:
@@ -90,11 +108,14 @@ func sync(sim: MatchSim, events: Array[Dictionary]) -> void:
 			"clash":
 				_notify(i, "奥义相撞")
 			"special":
-				if event["slot"] != &"item":
+				if not _jade(i) or event["slot"] != &"item":
 					_announce(i, event["name"], 52)
+			"detonate":
+				_announce(i, "寄生·引爆", 40)
 			"awaken":
 				_announce(i, "觉醒 · 毁灭火体" if _jade(i) else "觉醒 · 海神三叉戟", 90)
 			"cinematic":
+				_move_time = [0, 0]
 				_announce(i, event["name"], event["frames"] + MatchSim.HITSTOP_ULTIMATE)
 	_canvas.queue_redraw()
 
@@ -109,6 +130,10 @@ func _notify(i: int, message: String) -> void:
 
 
 func _announce(i: int, title: String, frames: int) -> void:
+	if not _jade(i) and _sim.fighters[i].action != &"cinematic":
+		_moves[i] = title
+		_move_time[i] = frames
+		return
 	_title = title
 	_title_time = frames
 	_title_color = Fx.JADE if _jade(i) else Fx.IRIS
@@ -129,18 +154,24 @@ func _draw_hud() -> void:
 	if win != -1:
 		_banner(mid, bottom * 0.45, "平 局" if win == 2 else NAMES[0 if _jade(win) else 1] + "   胜", GOLD)
 		_text(Vector2(mid, bottom * 0.45 + 67), "F2   重开", 21, PAPER)
-	elif _title_time > 0:
+	if _title_time > 0:
 		_banner(mid, bottom * 0.90, _title, _title_color)
 	if _sim.fighters[0].action != &"cinematic":
 		_panel(26, bottom - 45, 194, 30, 1, Color("10192de0"))
-		_text(Vector2(123, bottom - 24), "陪练   /   " + _dummy, 15, PAPER)
+		_text(Vector2(123, bottom - 24), "对手   /   " + _dummy, 15, PAPER)
 		_panel(size.x - 26, bottom - 45, 248, 30, -1, Color("10192de0"))
-		_text(Vector2(size.x - 150, bottom - 24), "F3  切换陪练      Esc  暂停 / 操作", 15, PAPER)
+		_text(Vector2(size.x - 150, bottom - 24), "F3  切换对手      Esc  暂停 / 操作", 15, PAPER)
 	if not _pause.is_empty():
 		_canvas.draw_rect(Rect2(Vector2.ZERO, size), Color("08122ade"))
 		_text(Vector2(mid, bottom / 2 - 100), _pause, 39, GOLD, true)
 		for i in HELP.size():
-			_text(Vector2(mid, bottom / 2 - 25 + 42 * i), HELP[i], 19, PAPER)
+			var line: String = HELP[i]
+			if not _jade(0):
+				if i == 2:
+					line = "U  暗器（长按诸葛神弩）    空格 + U  引爆     I → J  蓝银囚笼     I → 方向 + J  蓝银霸王枪"
+				elif i == 3:
+					line = "连招分支（W 为前）     JJ → S + J  蓝银缠绕     JJJ → K + J  八蛛矛"
+			_text(Vector2(mid, bottom / 2 - 25 + 42 * i), line, 19, PAPER)
 
 
 func _draw_side(i: int, width: float) -> void:
@@ -169,9 +200,10 @@ func _draw_side(i: int, width: float) -> void:
 	_text(Vector2(x + side * 44, 44), NAMES[0 if _jade(i) else 1], 24, PAPER, true)
 	_text(Vector2(x + side * (span - 65), 44), "%d / %d" % [f.hp, FighterState.MAX_HP], 16, PAPER)
 	_draw_crest(Vector2(edge + 62 * side, 62), accent, i)
+	var playing := _sim.winner() == -1
 	var status := ""
 	if f.awakened():
-		status = "觉醒  %d" % ceili(float(f.awaken_timer) * MatchSim.TICK)
+		status = ("毁灭火体" if _jade(i) else "海神三叉戟") + "  " + _seconds(f.awaken_timer)
 		_bar(x, 108, span * 0.66, 4, side, float(f.awaken_timer) / MatchSim.AWAKEN_DURATION, Fx.GOLD)
 	elif f.can_awaken():
 		status = "O  可觉醒" if i == 0 else "可觉醒"
@@ -179,22 +211,56 @@ func _draw_side(i: int, width: float) -> void:
 		status = "卸尺"
 	if f.burn_timer > 0:
 		status += "  灼烧"
-	if f.seeds > 0:
-		status += "  种子 × %d" % f.seeds
-	_text(Vector2(x + side * 185, 43), status, 15, GOLD)
+	_text(Vector2(x + side * 214, 43), status, 15, GOLD)
 	var phase := f.phase()
 	if _hint_time[i] > 0 or PHASES.has(phase):
 		var label: String = _hint[i] if _hint_time[i] > 0 else PHASES[phase]
 		var tint := GOLD if _hint_time[i] > 0 or phase == "startup" else (accent if phase == "active" else Color("bac7de"))
 		_panel(x, 117, 106, 29, side, INK)
 		_text(Vector2(x + side * 53, 138), label, 17, tint)
+	if playing:
+		_draw_conditions(f, x + side * 112, side)
+	if _move_time[i] > 0:
+		var y := 181.0 if debug else 153.0
+		var w := maxf(166.0, _moves[i].length() * 28.0 + 56)
+		_panel(x, y, w, 42, side, Color("10192df2"))
+		_panel(x, y + 40, w - 20, 3, side, accent)
+		_diamond(Vector2(x + side * 14, y + 21), 6, accent)
+		_text(Vector2(x + side * w / 2, y + 30), _moves[i], 27, PAPER, true)
 	if _linger[i] > 0:
-		_text(Vector2(x + side * 101, 194), _combo[i], 25, GOLD)
+		_text(Vector2(x + side * 101, (252 if debug else 224) if _move_time[i] > 0 else 194), _combo[i], 25, GOLD)
+	if playing and not _jade(i) and _sim.fighters[1 - i].seeds >= f.data.detonate.max_seeds and f.action != &"cinematic":
+		var y := 273.0 if debug else 239.0
+		_panel(x, y, 194, 29, side, INK)
+		_text(Vector2(x + side * 92, y + 21), "空格 + U  引爆" if i == 0 else "RB + X  引爆", 17, GOLD)
 	if debug:
 		var info := "%s  %d  %s   停顿 %d   硬直 %d" % [f.action, f.action_frame, phase, f.hitstop, f.stun]
 		if f.action == &"attack":
 			info += "  %s ×%d" % [f.move_id, f.hit_index + 1]
 		_text(Vector2(edge + 294 * side, 166), info, 15, PAPER)
+
+
+func _seconds(frames: int) -> String:
+	return "%.1f秒" % (ceilf(frames * MatchSim.TICK * 10) / 10)
+
+
+func _draw_conditions(f: FighterState, x: float, side: float) -> void:
+	if f.seeds > 0:
+		_chip(x, side, "种子×%d " % f.seeds + _seconds(f.seed_timer), Fx.JADE)
+		x += side * 124
+	if f.action == &"rooted":
+		_chip(x, side, "定身 " + _seconds(f.stun), GOLD)
+		x += side * 124
+	elif f.root_immunity > 0:
+		_chip(x, side, "免定身 " + _seconds(f.root_immunity), Color("85ddff"))
+		x += side * 124
+	if f.poison_timer > 0:
+		_chip(x, side, "中毒 " + _seconds(f.poison_timer), Color("e7a3ff"))
+
+
+func _chip(x: float, side: float, label: String, tint: Color) -> void:
+	_panel(x, 117, 122, 29, side, INK)
+	_text(Vector2(x + side * 56, 137), label, 15, tint)
 
 
 func _draw_crest(center: Vector2, color: Color, i: int) -> void:

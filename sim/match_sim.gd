@@ -72,6 +72,8 @@ var _result := -1
 var _cinematic_ended := -1
 ## 本帧连招取消给双方的最低硬直
 var _stun_floor: Array[int] = [0, 0]
+## 本帧位移的起点。瞬移后改为落点，不算位移
+var _previous: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 
 
 func _init(a: FighterData, b: FighterData) -> void:
@@ -109,7 +111,7 @@ func tick(inputs: Array[InputFrame]) -> Array[Dictionary]:
 	_events = []
 	frame += 1
 	var over := winner() != -1
-	var previous: Array[Vector3] = [fighters[0].position, fighters[1].position]
+	_previous = [fighters[0].position, fighters[1].position]
 	var ticking_immunity: Array[bool] = []
 	var lock_aim: Array[int] = []
 	var frames: Array[InputFrame] = []
@@ -163,8 +165,8 @@ func tick(inputs: Array[InputFrame]) -> Array[Dictionary]:
 		if f.action == &"special":
 			f.face(target.position)
 			if f.special.kind == "cage":
-				var delta := target.position - previous[1 - i]
-				f.cage_center = target.position + delta * f.special.predict_frames
+				var delta := target.position - _previous[1 - i]
+				f.cage_center = _inside(target.position + delta * f.special.predict_frames)
 	for i in 2:
 		if not _in_combo(fighters[1 - i]):
 			fighters[i].combo_hits = 0
@@ -928,6 +930,7 @@ func _place_behind(f: FighterState, o: FighterState, distance: float) -> void:
 			side = -side
 		f.position = base + side * distance
 		_clamp(f)
+	_previous[fighters.find(f)] = f.position
 	f.face(o.position)
 
 
@@ -952,11 +955,17 @@ func _separate() -> void:
 	b.position += n * overlap * 0.5
 
 
-func _clamp(f: FighterState) -> void:
+## 角色中心能站到的最近位置。
+func _inside(point: Vector3) -> Vector3:
 	var limit := ARENA_HALF - BODY_RADIUS
+	return Vector3(clampf(point.x, -limit, limit), point.y, clampf(point.z, -limit, limit))
+
+
+func _clamp(f: FighterState) -> void:
+	var inside := _inside(f.position)
 	for axis: int in [0, 2]:
-		if absf(f.position[axis]) > limit:
-			f.position[axis] = clampf(f.position[axis], -limit, limit)
+		if f.position[axis] != inside[axis]:
+			f.position[axis] = inside[axis]
 			f.velocity[axis] = 0.0
 
 

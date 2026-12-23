@@ -14,6 +14,7 @@ var _wings := Node3D.new()
 var _roots := Node3D.new()
 var _cage := Node3D.new()
 var _spear := Node3D.new()
+var _trident: DebugTrident
 var _seeds: Array[MeshInstance3D] = []
 
 
@@ -105,7 +106,7 @@ func _sync_status(s: FighterState) -> void:
 		_seeds[n].visible = n < s.seeds
 		_seeds[n].position = Vector3((n - (s.seeds - 1) * 0.5) * 0.24, 2.12, 0)
 	var active := s.action == &"special" and s.phase() == "active"
-	_spear.visible = active and s.special.kind == "line"
+	_spear.visible = active and s.special.kind == "line" and s.special.cinematic == 0
 	if _spear.visible:
 		_spear.scale = Vector3(s.special.width, 1.0, s.special.reach)
 	_cage.visible = active and s.special.kind == "cage"
@@ -132,11 +133,23 @@ func sync(s: FighterState, debug: bool) -> void:
 	_flash = maxi(_flash - 1, 0)
 	if _weapon != null:
 		_weapon.visible = not s.light()
-	_wings.visible = s.awakened()
+	var sea := DebugTrident.applies_to(s)
+	if sea and _trident == null:
+		_trident = DebugTrident.new()
+		add_child(_trident)
+	if _trident != null:
+		_trident.sync(s)
+	_wings.visible = s.awakened() and not sea
 	_wings.scale.y = 1.0 + 0.12 * sin(s.awaken_timer * 0.3)
 	var emit := Color.BLACK
 	if _flash > 0:
 		emit = Color.WHITE
+	elif sea and s.action == &"awaken":
+		emit = DebugTrident.SEA
+	elif sea and s.action == &"special" and s.special == s.data.specials["awaken_ultimate"]:
+		emit = DebugTrident.GOLD if s.phase() == "startup" else DebugTrident.SEA
+	elif sea and s.action == &"special" and s.special.kind == "nova" and s.phase() == "active":
+		emit = DebugTrident.GOLD if s.special.root_frames > 0 else DebugTrident.SEA
 	elif s.action == &"special" and s.special.kind == "lunge":
 		emit = Color(1.0, 0.04, 0.1) if s.phase() == "active" else Color(0.42, 0.01, 0.05)
 	elif s.phase() == "active":
@@ -155,7 +168,7 @@ func sync(s: FighterState, debug: bool) -> void:
 	_arm_mat.emission = emit
 	visible = s.invuln == 0 or s.action in [&"step", &"awaken"] or s.invuln % 4 < 2
 	_range.visible = debug and s.phase() == "active"
-	if _cage.visible or _spear.visible:
+	if _cage.visible or _spear.visible or (s.action == &"special" and s.special.kind == "line"):
 		_range.visible = false
 	if _range.visible:
 		var r := MatchSim.THROW_RANGE

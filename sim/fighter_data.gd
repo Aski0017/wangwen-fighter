@@ -93,6 +93,8 @@ static func from_dict(d: Dictionary, where: String) -> FighterData:
 	if not d.get("specials", {}) is Dictionary:
 		push_error("%s 的 specials 格式错误" % where)
 		return null
+	if d.get("trait") == "detonate" and not _valid_trident(d.get("specials", {}), where):
+		return null
 	for slot: String in d.get("specials", {}):
 		if not d["specials"][slot] is Dictionary:
 			push_error("%s 的 %s 格式错误" % [where, slot])
@@ -106,6 +108,35 @@ static func from_dict(d: Dictionary, where: String) -> FighterData:
 	if not data._valid_status_sources(where):
 		return null
 	return data
+
+
+## 觉醒三槽必须齐全。通用招式里可选的定身、击飞和演出，在这里是必需的。
+static func _valid_trident(slots: Dictionary, where: String) -> bool:
+	for slot: String in ["awaken_skill_1", "awaken_skill_2", "awaken_ultimate"]:
+		var label := where + " " + slot
+		if not slots.get(slot) is Dictionary:
+			push_error("%s 缺少招式或格式错误" % label)
+			return false
+		var raw: Dictionary = slots[slot]
+		var ultimate := slot == "awaken_ultimate"
+		var kind := "line" if ultimate else "nova"
+		if raw.get("kind") != kind or not raw.get("heavy", false) is bool:
+			push_error("%s 的 kind 或 heavy 无效" % label)
+			return false
+		var fields := ["cost", "startup", "active", "recovery", "damage"]
+		if ultimate:
+			fields.append("cinematic")
+			if not raw.get("ends_awaken") is bool or not raw["ends_awaken"]:
+				push_error("%s 的 ends_awaken 必须为 true" % label)
+				return false
+		elif slot == "awaken_skill_1":
+			fields.append("root_frames")
+		elif raw.get("effect") != "knockback":
+			push_error("%s 缺少击飞效果" % label)
+			return false
+		if not positive_numbers(raw, label, fields, ["reach", "width"] if ultimate else ["radius"]):
+			return false
+	return true
 
 
 ## 不能让招式引用角色没有配置的状态，也要防止漏标施毒的一击。

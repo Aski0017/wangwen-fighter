@@ -16,6 +16,7 @@ var _sounds: Dictionary = {}
 var _shots: Dictionary = {}
 var _lotus: Lotus
 var _blade: Node3D
+var _thrown: Node3D
 var _cinematic_length := 1
 
 
@@ -32,8 +33,11 @@ func _init() -> void:
 func reset(sim: MatchSim) -> void:
 	for f in _fighters:
 		f.queue_free()
-	_fighters = [DebugFighter.new(Color(0.1, 0.62, 0.55), 1.3), DebugFighter.new(Color(0.42, 0.36, 0.9), 0.0)]
-	for f in _fighters:
+	_fighters.clear()
+	for state in sim.fighters:
+		var sea := DebugTrident.applies_to(state)
+		var f := DebugFighter.new(Color(0.42, 0.36, 0.9) if sea else Color(0.1, 0.62, 0.55), 0.0 if sea else 1.3)
+		_fighters.append(f)
 		add_child(f)
 	for node: Node3D in _shots.values():
 		node.queue_free()
@@ -115,6 +119,11 @@ func _sync_cinematic(sim: MatchSim) -> bool:
 		var progress := 1.0 - float(f.cinematic_timer) / _cinematic_length
 		var foe := sim.fighters[1 - i].position
 		var center := f.position.lerp(foe, 0.5) + Vector3(0, 1.0, 0)
+		if _thrown != null:
+			var flight := smoothstep(0.3, 0.85, progress)
+			_thrown.rotation = Vector3(PI / 2, f.facing, 0)
+			_thrown.position = f.position.lerp(foe, flight) + Vector3.UP * (1.0 + sin(flight * PI))
+			_thrown.scale = Vector3.ONE * lerpf(0.6, 1.6, smoothstep(0.0, 0.3, progress))
 		if _lotus != null:
 			_lotus.position = f.position.lerp(foe, 0.35 + 0.65 * smoothstep(0.35, 0.65, progress)) + Vector3(0, 0.8, 0)
 			_lotus.show_progress(progress)
@@ -130,6 +139,9 @@ func _sync_cinematic(sim: MatchSim) -> bool:
 
 
 func _clear_cinematic() -> void:
+	if _thrown != null:
+		_thrown.queue_free()
+		_thrown = null
 	if _blade != null:
 		_blade.queue_free()
 		_blade = null
@@ -210,7 +222,8 @@ func _on_event(sim: MatchSim, e: Dictionary) -> void:
 			if e["name"] == "黄泉天怒":
 				_play("heavy")
 		"awaken":
-			_burst(sim.fighters[i].position + Vector3(0, 1, 0), Color(1.0, 0.5, 0.1), 5.0)
+			var color := DebugTrident.SEA if DebugTrident.applies_to(sim.fighters[i]) else Color(1.0, 0.5, 0.1)
+			_burst(sim.fighters[i].position + Vector3(0, 1, 0), color, 5.0)
 			_play("heavy")
 			_start_shake(20, 0.12)
 		"clash":
@@ -220,7 +233,10 @@ func _on_event(sim: MatchSim, e: Dictionary) -> void:
 		"cinematic":
 			_cinematic_length = e["frames"]
 			_clear_cinematic()
-			if sim.fighters[i].special.kind == "lunge":
+			if sim.fighters[i].special.kind == "line":
+				_thrown = DebugTrident.make_weapon()
+				add_child(_thrown)
+			elif sim.fighters[i].special.kind == "lunge":
 				_blade = _make_blade()
 			else:
 				var dark: bool = e["name"] == "毁灭火莲"
@@ -228,10 +244,11 @@ func _on_event(sim: MatchSim, e: Dictionary) -> void:
 				add_child(_lotus)
 			_play("heavy")
 		"cinematic_end":
+			var impact := DebugTrident.SEA if _thrown != null else Color(1.0, 0.95, 0.85)
 			_clear_cinematic()
 			_yaw = _target_yaw(sim)
 			_place_camera(sim, 1.0)
-			_burst(at, Color(1.0, 0.95, 0.85), 9.0)
+			_burst(at, impact, 9.0)
 			_play("heavy")
 			_start_shake(20, 0.35)
 			_rumble(1 - i, true)

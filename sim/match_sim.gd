@@ -67,6 +67,8 @@ var _buffers: Array[InputBuffer] = []
 var _events: Array[Dictionary] = []
 ## 分出胜负后不再变化
 var _result := -1
+## 本帧演出结束的出招方，没有则为 -1
+var _cinematic_ended := -1
 ## 本帧连招取消给双方的最低硬直
 var _stun_floor: Array[int] = [0, 0]
 
@@ -116,7 +118,10 @@ func tick(inputs: Array[InputFrame]) -> Array[Dictionary]:
 			fighters[i].hitstop -= 1
 		else:
 			_step(i, frames[i])
-	# 双方都推进完再延长硬直，结果才与玩家编号无关
+	# 以下都等双方推进完再结算，结果才与玩家编号无关
+	if _cinematic_ended != -1:
+		_end_cinematic(_cinematic_ended)
+		_cinematic_ended = -1
 	for i in 2:
 		if fighters[i].action == &"hit":
 			fighters[i].stun = maxi(fighters[i].stun, _stun_floor[i])
@@ -707,14 +712,18 @@ func _start_cinematic(i: int, s: SpecialData) -> void:
 	_events.append({"type": "cinematic", "attacker": i, "name": s.name, "frames": s.cinematic})
 
 
-## 由出招方推进；结束时结算伤害。
+## 由出招方推进；结束后等双方都推进完再结算。
 func _cinematic(i: int) -> void:
 	var f := fighters[i]
 	if f.cinematic_timer == 0:
 		return
 	f.cinematic_timer -= 1
-	if f.cinematic_timer > 0:
-		return
+	if f.cinematic_timer == 0:
+		_cinematic_ended = i
+
+
+func _end_cinematic(i: int) -> void:
+	var f := fighters[i]
 	var t := fighters[1 - i]
 	t.hp = maxi(t.hp - f.cinematic_damage, 0)
 	# 奥义单独结算，不占连招的 250 上限

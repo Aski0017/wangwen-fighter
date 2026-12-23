@@ -15,6 +15,7 @@ var _shake_size := 0.0
 var _sounds: Dictionary = {}
 var _shots: Dictionary = {}
 var _lotus: Lotus
+var _blade: Node3D
 var _cinematic_length := 1
 
 
@@ -37,7 +38,7 @@ func reset(sim: MatchSim) -> void:
 	for node: Node3D in _shots.values():
 		node.queue_free()
 	_shots.clear()
-	_drop_lotus()
+	_clear_cinematic()
 	_yaw = _target_yaw(sim)
 	_shake = 0
 	_place_camera(sim, 1.0)
@@ -61,7 +62,10 @@ func _sync_projectiles(sim: MatchSim) -> void:
 			_shots.erase(p)
 	for p in sim.projectiles:
 		if not _shots.has(p):
-			_shots[p] = _make_ring(p.special.radius) if p.special.hits > 1 else (_make_ball(p) if p.special.reach > 10.0 else _make_wave(p))
+			if p.special.kind in ["dart", "volley"]:
+				_shots[p] = _make_dart(p)
+			else:
+				_shots[p] = _make_ring(p.special.radius) if p.special.hits > 1 else (_make_ball(p) if p.special.reach > 10.0 else _make_wave(p))
 			add_child(_shots[p])
 		var node: Node3D = _shots[p]
 		node.position = p.position + Vector3(0, 0.9, 0)
@@ -69,7 +73,40 @@ func _sync_projectiles(sim: MatchSim) -> void:
 			node.rotation.y += 0.25
 
 
-## 奥义演出时镜头围着两人转，火莲在中间成形。返回是否正在演出。
+func _make_dart(p: Projectile) -> Node3D:
+	var node := Node3D.new()
+	node.rotation.y = atan2(p.direction.x, p.direction.z)
+	var tip := CylinderMesh.new()
+	tip.bottom_radius = p.special.radius * 0.55
+	tip.top_radius = 0.0
+	tip.height = 0.72
+	var color := Color(0.35, 0.98, 1.0) if p.volley != null else Color(0.8, 0.68, 1.0)
+	DebugFighter._add(node, tip, _glow(color, 1.0), Vector3.ZERO).rotation.x = PI / 2
+	var trail := BoxMesh.new()
+	trail.size = Vector3(0.05, 0.05, 0.9)
+	DebugFighter._add(node, trail, _glow(color, 0.55), Vector3(0, 0, -0.65))
+	return node
+
+
+func _make_blade() -> Node3D:
+	var node := Node3D.new()
+	var red := _glow(Color(1.0, 0.04, 0.14), 0.8)
+	var core := _glow(Color(1.0, 0.88, 0.79), 1.0)
+	var guard := BoxMesh.new()
+	guard.size = Vector3(2.3, 0.22, 0.35)
+	DebugFighter._add(node, guard, red, Vector3(0, 1.55, 0))
+	for layer in 2:
+		var blade := CylinderMesh.new()
+		blade.radial_segments = 4
+		blade.height = 3.8
+		blade.top_radius = 0.55 if layer == 0 else 0.16
+		blade.bottom_radius = 0.0
+		DebugFighter._add(node, blade, red if layer == 0 else core, Vector3.ZERO)
+	add_child(node)
+	return node
+
+
+## 奥义演出时镜头围着两人转。返回是否正在演出。
 func _sync_cinematic(sim: MatchSim) -> bool:
 	for i in 2:
 		var f := sim.fighters[i]
@@ -81,6 +118,10 @@ func _sync_cinematic(sim: MatchSim) -> bool:
 		if _lotus != null:
 			_lotus.position = f.position.lerp(foe, 0.35 + 0.65 * smoothstep(0.35, 0.65, progress)) + Vector3(0, 0.8, 0)
 			_lotus.show_progress(progress)
+		if _blade != null:
+			_blade.position = foe + Vector3.UP * lerpf(3.6, 1.2, smoothstep(0.72, 0.95, progress))
+			_blade.scale = Vector3.ONE * lerpf(0.1, 1.0, smoothstep(0.0, 0.55, progress))
+			_blade.rotation.y = progress * TAU
 		var angle := f.facing + PI * 0.65 + progress * 1.4
 		var radius := 3.4 + f.position.distance_to(foe) * 0.75 + 5.0 * smoothstep(0.65, 1.0, progress)
 		camera.look_at_from_position(center + Vector3(sin(angle) * radius, 0.8 + progress * 1.5, cos(angle) * radius), center)
@@ -88,7 +129,10 @@ func _sync_cinematic(sim: MatchSim) -> bool:
 	return false
 
 
-func _drop_lotus() -> void:
+func _clear_cinematic() -> void:
+	if _blade != null:
+		_blade.queue_free()
+		_blade = null
 	if _lotus != null:
 		_lotus.queue_free()
 		_lotus = null
@@ -138,6 +182,8 @@ func _on_event(sim: MatchSim, e: Dictionary) -> void:
 	var i: int = e["attacker"]
 	var at := sim.fighters[1 - i].position + Vector3(0, 1.1, 0)
 	match e["type"]:
+		"detonate":
+			_burst(at, Color(0.1, 1.0, 0.72), 3.5)
 		"hit", "throw":
 			var heavy: bool = e.get("heavy", true)
 			_fighters[1 - i].flash()
@@ -173,13 +219,16 @@ func _on_event(sim: MatchSim, e: Dictionary) -> void:
 			_start_shake(14, 0.3)
 		"cinematic":
 			_cinematic_length = e["frames"]
-			_drop_lotus()
-			var dark: bool = e["name"] == "毁灭火莲"
-			_lotus = Lotus.new(Color(0.75, 0.2, 1.0) if dark else Color(0.25, 1.0, 0.8), Color(0.95, 0.15, 0.1) if dark else Color(1.0, 0.95, 0.9))
-			add_child(_lotus)
+			_clear_cinematic()
+			if sim.fighters[i].special.kind == "lunge":
+				_blade = _make_blade()
+			else:
+				var dark: bool = e["name"] == "毁灭火莲"
+				_lotus = Lotus.new(Color(0.75, 0.2, 1.0) if dark else Color(0.25, 1.0, 0.8), Color(0.95, 0.15, 0.1) if dark else Color(1.0, 0.95, 0.9))
+				add_child(_lotus)
 			_play("heavy")
 		"cinematic_end":
-			_drop_lotus()
+			_clear_cinematic()
 			_yaw = _target_yaw(sim)
 			_place_camera(sim, 1.0)
 			_burst(at, Color(1.0, 0.95, 0.85), 9.0)

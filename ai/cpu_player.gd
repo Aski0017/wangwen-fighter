@@ -15,6 +15,7 @@ var _pending: Array[InputFrame] = []
 var _next_choice := 0
 var _branch := -1
 var _second_tap := 0
+var _hold_item := 0
 var _walk := Vector2.ZERO
 
 
@@ -36,6 +37,10 @@ func _plan(sim: MatchSim) -> InputFrame:
 	var me := sim.fighters[_player]
 	var foe := sim.fighters[1 - _player]
 	var input := InputFrame.new()
+	if _hold_item > 0:
+		_hold_item -= 1
+		input.item = true
+		return input
 	if _second_tap > 0:
 		_second_tap -= 1
 		if _second_tap == 0:
@@ -78,6 +83,10 @@ func _plan(sim: MatchSim) -> InputFrame:
 	_walk = Vector2.ZERO
 	if me.can_awaken():
 		input.awaken = true
+	elif (me.data.detonate != null and me.action != &"jump" and foe.seeds >= me.data.detonate.max_seeds
+			and not foe.combo_over and foe.invuln == 0 and foe.action not in MatchSim.UNTOUCHABLE):
+		input.guard = true
+		input.item = true
 	elif foe.action in [&"down", &"launched", &"awaken"]:
 		# 趁对手倒地或觉醒时调整间距，避免一直贴着对手起身的位置。
 		var forward := 1.0 if distance > _attack_distance(me) else -0.4
@@ -161,6 +170,8 @@ func _can_use(me: FighterState, slot: String, distance: float) -> bool:
 		return false
 	match special.kind:
 		"blink": return true # reach 表示绕背后的间距
+		"cage": return true # 在目标位置预判落点
+		"lunge": return distance <= special.distance + special.reach + MatchSim.BODY_RADIUS
 		"nova": return distance <= special.radius
 		_: return distance <= special.reach + MatchSim.BODY_RADIUS
 
@@ -176,6 +187,9 @@ func _approach(input: InputFrame, me: FighterState, distance: float, frame: int)
 		input.attack = true
 	elif roll < 40 and _can_use(me, "item", distance):
 		input.item = true
+		var item: SpecialData = me.data.specials["item"]
+		if item.kind == "dart" and _chance(50):
+			_hold_item = item.startup + item.charge_frames
 	elif roll < 55 + 15 * _level and me.chakra >= MatchSim.DASH_COST:
 		input.chakra = true
 		input.jump = true

@@ -14,12 +14,17 @@ var chakra := MAX_CHAKRA
 var guard := MAX_GUARD
 var subs := MAX_SUBS
 var seeds := 0
+var seed_timer := 0
+var poison_timer := 0
+## 定身时保存保护时长，脱离后才开始倒计时。
+var root_immunity := 0
+var cage_center := Vector3.ZERO
 var position := Vector3.ZERO
 ## 米/秒
 var velocity := Vector3.ZERO
 ## 弧度，正前方为 forward()
 var facing := 0.0
-## idle move jump special stance awaken cinematic
+## idle move jump special stance awaken cinematic rooted detonate
 ##  step dash charge attack throw guard guard_stun guard_broken hit launched down getup ko
 var action: StringName = &"idle"
 ## 当前动作进行到第几帧，从 1 开始

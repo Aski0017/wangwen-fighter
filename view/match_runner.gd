@@ -4,7 +4,7 @@ extends Node
 enum Dummy { STAND, GUARD, CPU_EASY, CPU_NORMAL, CPU_HARD, HUMAN }
 
 const DUMMY_NAMES: Array[String] = ["站着不动", "一直防御", "电脑·简单", "电脑·普通", "电脑·困难", "玩家二手柄"]
-const KO_SLOWMO := 0.25
+const KO_SLOWMO := 0.5
 const KO_SECONDS := 1.0
 
 var sim: MatchSim
@@ -12,6 +12,7 @@ var view: DebugView
 var hud: DebugHud
 var dummy := Dummy.CPU_NORMAL
 var _tick := 0
+var _slow_debt := 0.0
 var _cpu: CpuPlayer
 
 
@@ -28,6 +29,7 @@ func _ready() -> void:
 
 func _restart() -> void:
 	Engine.time_scale = 1.0
+	_slow_debt = 0.0
 	_new_cpu()
 	sim = MatchSim.new(
 		FighterData.load_file("res://data/fighters/xiaoyan.json"),
@@ -37,6 +39,11 @@ func _restart() -> void:
 
 
 func _physics_process(_delta: float) -> void:
+	# time_scale 不会减少物理帧数，慢镜头要自己少推进模拟
+	_slow_debt += 1.0 - Engine.time_scale
+	if _slow_debt >= 1.0:
+		_slow_debt -= 1.0
+		return
 	var before := sim.winner()
 	var inputs: Array[InputFrame] = [_read_player(0), _read_opponent()]
 	var events := sim.tick(inputs)

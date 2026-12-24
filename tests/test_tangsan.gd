@@ -222,6 +222,56 @@ func test_cage_locks_actual_movement() -> void:
 			eq(target.action, &"move" if reverse else &"rooted")
 
 
+func test_cage_ignores_blink() -> void:
+	for side in 2:
+		var on_lock := false
+		for start in range(10, 22):
+			var m := _game(side, 11.0)
+			var target := m.fighters[1 - side]
+			for t in 27:
+				var foe := _in()
+				if t == start:
+					foe = _in(["chakra"])
+				elif t == start + 2:
+					foe = _in(["attack"], Vector2.UP)
+				for e in _tick(m, side, _in(SKILL) if t == 0 else _in(), foe):
+					on_lock = on_lock or (e["type"] == "blink" and t == 26)
+			near(m.fighters[side].cage_center.distance_to(target.position), 0.0, 0.0001, "第 %d 帧输入" % start)
+		ok(on_lock, "要包含恰好在锁定帧瞬移的情况")
+
+
+func test_cage_ignores_substitute() -> void:
+	for side in 2:
+		var m := _game(side, 11.0)
+		var target := m.fighters[1 - side]
+		_tick(m, side, _in(SKILL), _in())
+		_wait(m, 25)
+		target.set_action(&"hit")
+		target.stun = 30
+		target.since_hit = 0
+		_tick(m, side, _in(), _in(["substitute"]))
+		eq(target.subs, 3)
+		near(m.fighters[side].cage_center.distance_to(target.position), 0.0, 0.0001)
+
+
+func test_cage_stays_in_arena() -> void:
+	var limit := MatchSim.ARENA_HALF - MatchSim.BODY_RADIUS
+	for side in 2:
+		var m := _game(side, 11.0)
+		var f := m.fighters[side]
+		var target := m.fighters[1 - side]
+		var away := signf(target.position.z)
+		target.position.z = away * (limit - 26.5 * MatchSim.WALK_SPEED * MatchSim.TICK - 0.5)
+		_tick(m, side, _in(SKILL), _in([], Vector2.UP))
+		for t in 26:
+			_tick(m, side, _in(), _in([], Vector2.UP))
+		ok(absf(target.position.z) < limit, "锁定时还没到墙边")
+		near(f.cage_center.z, away * limit, 0.0001)
+		for t in 6:
+			_tick(m, side, _in(), _in([], Vector2.UP))
+		eq(target.action, &"rooted")
+
+
 func test_cage_guard_no_seed() -> void:
 	var m := _match(T, X, 8.0)
 	m.tick([_in(SKILL), _in(["guard"])])

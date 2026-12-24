@@ -134,3 +134,31 @@ func test_double_jump_lands() -> void:
 	ok(top > 2.0, "二段跳高度 %f" % top)
 	eq(m.fighters[0].position.y, 0.0)
 	eq(m.fighters[0].action, &"idle")
+
+
+func test_throw_against_wall() -> void:
+	var limit := MatchSim.ARENA_HALF - MatchSim.BODY_RADIUS
+	for side in 2:
+		var m := _match(T, X) if side == 0 else _match(X, T)
+		var f := m.fighters[side]
+		var foe := m.fighters[1 - side]
+		f.position = Vector3(limit, 0, 0)
+		foe.position = Vector3(limit - 1.0, 0, 1.2)
+		f.face(foe.position)
+		foe.face(f.position)
+		var landed := false
+		for t in 71:
+			var mine := _in(["guard", "attack"]) if t == 0 else _in()
+			# 萧炎沿墙的方向走 11 帧，贴到墙上再被投
+			var away := Vector3.RIGHT
+			var move := Vector2(away.dot(foe.forward().cross(Vector3.UP)), away.dot(foe.forward()))
+			var theirs := _in([], move) if t < 11 else _in()
+			var inputs: Array[InputFrame] = [mine, theirs]
+			if side == 1:
+				inputs = [theirs, mine]
+			for e in m.tick(inputs):
+				landed = landed or e["type"] == "throw"
+			if t == 13:
+				eq(foe.velocity.x, 0.0, "贴墙时朝墙内外的速度都清零")
+		ok(landed, "投技要命中")
+		near(foe.position.x, limit, 0.001, "被投后仍沿着墙")

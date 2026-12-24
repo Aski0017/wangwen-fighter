@@ -962,10 +962,10 @@ func _inside(point: Vector3) -> Vector3:
 
 
 func _clamp(f: FighterState) -> void:
-	var inside := _inside(f.position)
+	var limit := ARENA_HALF - BODY_RADIUS
 	for axis: int in [0, 2]:
-		if f.position[axis] != inside[axis]:
-			f.position[axis] = inside[axis]
+		if absf(f.position[axis]) > limit:
+			f.position[axis] = clampf(f.position[axis], -limit, limit)
 			f.velocity[axis] = 0.0
 
 
